@@ -2713,6 +2713,13 @@ namespace Flops
                 communityCards.Add(c);
             }
             communityTabs.Changed += ShowCommunity;
+            Random dice = new Random();
+            AddButton(p, "Random", 459, 0, 87, delegate
+            {
+                Settings pick;
+                do { pick = all[dice.Next(all.Count)].Preset; } while (SameLook(pick));   // never the one already on
+                Use(pick);
+            }).Height = 30;
             AddLabel(p, "Ready-made crosshairs. Click one to use it.", 0, 458, 546, small, Theme.Muted).TextAlign = ContentAlignment.MiddleCenter;
         }
 
@@ -3274,6 +3281,49 @@ namespace Flops
             return web;
         }
 
+        static void Upload(string api, string branch, string token, byte[] code)
+        {
+            string sha = null;   // GitHub needs the current file's id to replace it
+            try
+            {
+                using (WebClient web = GitHub(token))
+                {
+                    web.Headers.Add("Cache-Control", "no-cache");
+                    string info = web.DownloadString(api + "?ref=" + Uri.EscapeDataString(branch) + "&t=" + DateTime.UtcNow.Ticks);
+                    System.Text.RegularExpressions.Match found = System.Text.RegularExpressions.Regex.Match(info, "\"sha\"\\s*:\\s*\"([0-9a-f]{40})\"");
+                    if (found.Success) sha = found.Groups[1].Value;
+                }
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse reply = ex.Response as HttpWebResponse;
+                if (reply == null || reply.StatusCode != HttpStatusCode.NotFound) throw;
+            }
+
+            string body = "{\"message\":\"Flops update\",\"branch\":\"" + branch + "\",\"content\":\"" + Convert.ToBase64String(code) + "\"" +
+                          (sha == null ? "" : ",\"sha\":\"" + sha + "\"") + "}";
+            using (WebClient web = GitHub(token))
+            {
+                web.Headers.Add("Content-Type", "application/json");
+                web.UploadData(api, "PUT", System.Text.Encoding.UTF8.GetBytes(body));
+            }
+        }
+
+        // the explanation GitHub sends along with an error
+        static string Reason(WebException ex)
+        {
+            try
+            {
+                using (StreamReader reader = new StreamReader(ex.Response.GetResponseStream()))
+                {
+                    System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(reader.ReadToEnd(),
+                        "\"message\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+                    return m.Success ? m.Groups[1].Value : "(no reason given)";
+                }
+            }
+            catch (Exception) { return "(no reason given)"; }
+        }
+
         // test-build the file, upload it to GitHub, then install it here too
         void PushUpdate(string path, string token)
         {
@@ -3299,28 +3349,20 @@ namespace Flops
                 Compile(folder, source, built);   // stops here if it doesn't build
 
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;   // TLS 1.2
-                string sha = null;
-                try
+                // a 409 can be temporary (GitHub still processing an earlier change), so try again
+                for (int attempt = 1; ; attempt++)
                 {
-                    using (WebClient web = GitHub(token))
+                    try { Upload(api, branch, token, code); break; }
+                    catch (WebException ex)
                     {
-                        string info = web.DownloadString(api + "?ref=" + Uri.EscapeDataString(branch));
-                        System.Text.RegularExpressions.Match found = System.Text.RegularExpressions.Regex.Match(info, "\"sha\"\\s*:\\s*\"([0-9a-f]{40})\"");
-                        if (found.Success) sha = found.Groups[1].Value;
+                        HttpWebResponse reply = ex.Response as HttpWebResponse;
+                        if (attempt < 3 && reply != null && reply.StatusCode == HttpStatusCode.Conflict)
+                        {
+                            Thread.Sleep(3000);
+                            continue;
+                        }
+                        throw new Exception(ex.Message + "\nGitHub says: " + Reason(ex));
                     }
-                }
-                catch (WebException ex)
-                {
-                    HttpWebResponse reply = ex.Response as HttpWebResponse;
-                    if (reply == null || reply.StatusCode != HttpStatusCode.NotFound) throw;
-                }
-
-                string body = "{\"message\":\"Flops update\",\"branch\":\"" + branch + "\",\"content\":\"" + Convert.ToBase64String(code) + "\"" +
-                              (sha == null ? "" : ",\"sha\":\"" + sha + "\"") + "}";
-                using (WebClient web = GitHub(token))
-                {
-                    web.Headers.Add("Content-Type", "application/json");
-                    web.UploadData(api, "PUT", System.Text.Encoding.UTF8.GetBytes(body));
                 }
 
                 MessageBox.Show(this, "Pushed. Open apps will ask to update within about 10 minutes.\n\nFlops will now restart with the new version.", "Flops");
