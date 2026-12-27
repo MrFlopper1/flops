@@ -1430,9 +1430,183 @@ namespace Flops
         }
     }
 
+    // Profile window: picture, "about me", a couple of stats and log out
+    class ProfileDialog : Form
+    {
+        readonly string pictureFile, aboutFile;
+        readonly Buffered avatar;
+        readonly TextBox about;
+        readonly string name;
+        Image face;
+        public bool LogOut;
+
+        public static Image LoadFace(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                using (Image img = Image.FromFile(path)) return new Bitmap(img);
+            }
+            catch (Exception) { return null; }
+        }
+
+        public ProfileDialog(string user, string since, int saved, string picturePath, string aboutPath)
+        {
+            name = user;
+            pictureFile = picturePath;
+            aboutFile = aboutPath;
+            face = LoadFace(pictureFile);
+
+            SuspendLayout();
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "Your profile";
+            Font = new Font("Segoe UI", 9.5f);
+            BackColor = Theme.Panel;
+            ForeColor = Theme.Text;
+            ClientSize = new Size(320, 420);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+
+            avatar = new Buffered();
+            avatar.SetBounds(112, 18, 96, 96);
+            avatar.Paint += PaintAvatar;
+            Controls.Add(avatar);
+
+            AddLabel(user, 120, 30, new Font("Segoe UI Semibold", 14f), Theme.Text);
+            AddLabel("Member since " + since + "  |  " + saved + " saved", 150, 22, Font, Theme.Muted);
+            AddButton("Change picture", 20, 182, 136).Click += delegate { PickPicture(); };
+            AddButton("Remove picture", 164, 182, 136).Click += delegate { RemovePicture(); };
+
+            Label caption = AddLabel("ABOUT ME", 228, 20, Font, Theme.Muted);
+            caption.TextAlign = ContentAlignment.MiddleLeft;
+            about = new TextBox();
+            about.SetBounds(20, 252, 280, 60);
+            about.Multiline = true;
+            about.MaxLength = 120;
+            about.BorderStyle = BorderStyle.FixedSingle;
+            about.BackColor = Theme.Raised;
+            about.ForeColor = Theme.Text;
+            try { if (File.Exists(aboutFile)) about.Text = File.ReadAllText(aboutFile); }
+            catch (Exception) { }
+            Controls.Add(about);
+
+            FButton done = AddButton("Save profile", 20, 326, 280);
+            done.Accent = true;
+            done.Click += delegate { DialogResult = DialogResult.OK; };
+            AddButton("Log out", 20, 368, 280).Click += delegate { LogOut = true; DialogResult = DialogResult.OK; };
+            ResumeLayout(false);
+        }
+
+        // the text is kept however the window is closed
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            try { File.WriteAllText(aboutFile, about.Text); }
+            catch (Exception) { }
+            base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && face != null) { face.Dispose(); face = null; }
+            base.Dispose(disposing);
+        }
+
+        Label AddLabel(string text, int y, int height, Font font, Color color)
+        {
+            Label l = new Label();
+            l.SetBounds(20, y, 280, height);
+            l.Text = text;
+            l.Font = font;
+            l.ForeColor = color;
+            l.TextAlign = ContentAlignment.MiddleCenter;
+            l.UseMnemonic = false;
+            Controls.Add(l);
+            return l;
+        }
+
+        FButton AddButton(string text, int x, int y, int w)
+        {
+            FButton b = new FButton();
+            b.Text = text;
+            b.SetBounds(x, y, w, 34);
+            Controls.Add(b);
+            return b;
+        }
+
+        void PaintAvatar(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            RectangleF spot = new RectangleF(3, 3, avatar.Width - 7, avatar.Height - 7);
+            using (GraphicsPath circle = new GraphicsPath())
+            {
+                circle.AddEllipse(spot);
+                if (face != null)
+                {
+                    GraphicsState state = g.Save();
+                    g.SetClip(circle);
+                    g.DrawImage(face, spot);
+                    g.Restore(state);
+                }
+                else
+                {
+                    Theme.Gradient(g, spot, spot.Width / 2);
+                    using (Font big = new Font("Segoe UI Semibold", 28f))
+                        Theme.Write(g, name.Substring(0, Math.Min(1, name.Length)).ToUpper(), big, Color.White, spot, StringAlignment.Center);
+                }
+                using (Pen ring = new Pen(Theme.Violet, 3)) g.DrawPath(ring, circle);
+            }
+        }
+
+        void PickPicture()
+        {
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Filter = "Pictures|*.png;*.jpg;*.jpeg;*.gif;*.bmp";
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    // crop the middle square and shrink it
+                    using (Image img = Image.FromFile(d.FileName))
+                    using (Bitmap small = new Bitmap(128, 128))
+                    {
+                        using (Graphics g = Graphics.FromImage(small))
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            int side = Math.Min(img.Width, img.Height);
+                            g.DrawImage(img, new Rectangle(0, 0, 128, 128),
+                                new Rectangle((img.Width - side) / 2, (img.Height - side) / 2, side, side), GraphicsUnit.Pixel);
+                        }
+                        small.Save(pictureFile, ImageFormat.Png);
+                    }
+                    if (face != null) face.Dispose();
+                    face = LoadFace(pictureFile);
+                    avatar.Invalidate();
+                }
+                catch (Exception ex) { MessageBox.Show(this, "Could not use that picture: " + ex.Message, "Flops"); }
+            }
+        }
+
+        void RemovePicture()
+        {
+            try { File.Delete(pictureFile); }
+            catch (Exception) { }
+            if (face != null) face.Dispose();
+            face = null;
+            avatar.Invalidate();
+        }
+    }
+
     // Header button that shows who is signed in
     class AccountButton : FButton
     {
+        public Image Face;
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = Begin(e);
@@ -1448,8 +1622,22 @@ namespace Flops
             Theme.Stroke(g, r, 10, Theme.Line);
             float d = Height - 12;
             RectangleF spot = new RectangleF(7, 6, d, d);
-            Theme.Gradient(g, spot, d / 2);
-            Theme.Write(g, Text.Substring(0, Math.Min(1, Text.Length)).ToUpper(), Font, Color.White, spot, StringAlignment.Center);
+            if (Face != null)
+            {
+                using (GraphicsPath circle = new GraphicsPath())
+                {
+                    circle.AddEllipse(spot);
+                    GraphicsState state = g.Save();
+                    g.SetClip(circle);
+                    g.DrawImage(Face, spot);
+                    g.Restore(state);
+                }
+            }
+            else
+            {
+                Theme.Gradient(g, spot, d / 2);
+                Theme.Write(g, Text.Substring(0, Math.Min(1, Text.Length)).ToUpper(), Font, Color.White, spot, StringAlignment.Center);
+            }
             float x = d + 16;
             Theme.Write(g, Text, Font, Theme.Text, new RectangleF(x, Height * 0.08f, Width - x - 4, Height * 0.46f), StringAlignment.Near);
             using (Font tiny = new Font("Segoe UI", 7.5f))
@@ -1530,6 +1718,163 @@ namespace Flops
                 }
             }
             Push(canvas, area.X, area.Y, 255);
+        }
+    }
+
+    // The owner's GitHub token, encrypted for this Windows user and kept in AppData,
+    // never in the app folder that gets shared.
+    static class TokenStore
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Blob { public int Size; public IntPtr Data; }
+
+        [DllImport("crypt32.dll", CharSet = CharSet.Unicode)]
+        static extern bool CryptProtectData(ref Blob input, string note, IntPtr entropy, IntPtr reserved, IntPtr prompt, int flags, ref Blob output);
+        [DllImport("crypt32.dll")]
+        static extern bool CryptUnprotectData(ref Blob input, IntPtr note, IntPtr entropy, IntPtr reserved, IntPtr prompt, int flags, ref Blob output);
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+
+        static byte[] Crypt(byte[] data, bool protect)
+        {
+            Blob input = new Blob(), output = new Blob();
+            input.Size = data.Length;
+            input.Data = Marshal.AllocHGlobal(data.Length);
+            try
+            {
+                Marshal.Copy(data, 0, input.Data, data.Length);
+                bool ok = protect
+                    ? CryptProtectData(ref input, "Flops", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, ref output)
+                    : CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, ref output);
+                if (!ok) throw new Exception("Windows could not protect the token.");
+                byte[] result = new byte[output.Size];
+                Marshal.Copy(output.Data, result, 0, output.Size);
+                return result;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(input.Data);
+                if (output.Data != IntPtr.Zero) LocalFree(output.Data);
+            }
+        }
+
+        public static void Save(string path, string token)
+        {
+            File.WriteAllBytes(path, Crypt(System.Text.Encoding.UTF8.GetBytes(token), true));
+        }
+
+        public static string Load(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                return System.Text.Encoding.UTF8.GetString(Crypt(File.ReadAllBytes(path), false));
+            }
+            catch (Exception) { return null; }
+        }
+    }
+
+    // Opened with Ctrl+Shift+A. Useless without a token for the owner's repository.
+    class AdminDialog : Form
+    {
+        readonly string tokenFile;
+        readonly TextBox token, file;
+        readonly Label status;
+        public string ChosenFile, Token;
+
+        public AdminDialog(string tokenPath, string defaultFile, string link)
+        {
+            tokenFile = tokenPath;
+
+            SuspendLayout();
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "Admin panel";
+            Font = new Font("Segoe UI", 9.5f);
+            BackColor = Theme.Panel;
+            ForeColor = Theme.Text;
+            ClientSize = new Size(440, 340);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+
+            AddLabel("GITHUB TOKEN (stays on this PC)", 16);
+            token = AddBox(40, 400);
+            token.UseSystemPasswordChar = true;
+            string saved = TokenStore.Load(tokenFile);
+            if (saved != null) token.Text = saved;
+            AddButton("Save token", 20, 74, 196).Click += delegate
+            {
+                if (token.Text.Trim().Length == 0) { status.Text = "Paste your token first."; return; }
+                try { TokenStore.Save(tokenFile, token.Text.Trim()); status.Text = "Saved. This PC is now the admin PC."; }
+                catch (Exception ex) { status.Text = ex.Message; }
+            };
+            AddButton("Forget token", 224, 74, 196).Click += delegate
+            {
+                try { File.Delete(tokenFile); token.Text = ""; status.Text = "Token removed."; }
+                catch (Exception ex) { status.Text = ex.Message; }
+            };
+
+            AddLabel("NEW Flops.cs FILE", 126);
+            file = AddBox(150, 300);
+            file.Text = defaultFile;
+            AddButton("Browse...", 330, 147, 90).Click += delegate
+            {
+                using (OpenFileDialog d = new OpenFileDialog())
+                {
+                    d.Filter = "C# source|*.cs";
+                    if (d.ShowDialog(this) == DialogResult.OK) file.Text = d.FileName;
+                }
+            };
+
+            FButton push = AddButton("Push update to everyone", 20, 196, 400);
+            push.Accent = true;
+            push.Click += delegate
+            {
+                if (token.Text.Trim().Length == 0) { status.Text = "Paste your GitHub token first."; return; }
+                if (!File.Exists(file.Text)) { status.Text = "That file doesn't exist."; return; }
+                if (MessageBox.Show(this, "Send this file to everyone using Flops?", "Flops", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                try { TokenStore.Save(tokenFile, token.Text.Trim()); }
+                catch (Exception ex) { status.Text = ex.Message; return; }
+                Token = token.Text.Trim();
+                ChosenFile = file.Text;
+                DialogResult = DialogResult.OK;
+            };
+
+            status = AddLabel(link == null ? "Set up update.txt first." : link, 244);
+            status.Height = 76;
+            ResumeLayout(false);
+        }
+
+        Label AddLabel(string text, int y)
+        {
+            Label l = new Label();
+            l.SetBounds(20, y, 400, 22);
+            l.Text = text;
+            l.ForeColor = Theme.Muted;
+            Controls.Add(l);
+            return l;
+        }
+
+        TextBox AddBox(int y, int w)
+        {
+            TextBox t = new TextBox();
+            t.SetBounds(20, y, w, 26);
+            t.BorderStyle = BorderStyle.FixedSingle;
+            t.BackColor = Theme.Raised;
+            t.ForeColor = Theme.Text;
+            Controls.Add(t);
+            return t;
+        }
+
+        FButton AddButton(string text, int x, int y, int w)
+        {
+            FButton b = new FButton();
+            b.Text = text;
+            b.SetBounds(x, y, w, 34);
+            Controls.Add(b);
+            return b;
         }
     }
 
@@ -1872,9 +2217,31 @@ namespace Flops
             ShowAccount();
         }
 
+        string PictureFile { get { return Path.Combine(dir, "profile.png"); } }
+        string AboutFile { get { return Path.Combine(dir, "about.txt"); } }
+
+        void ShowProfile()
+        {
+            int saved = 0;
+            try { saved = Directory.GetFiles(yoursDir, "*.flops").Length; }
+            catch (Exception) { }
+            string since = File.GetCreationTime(AccountFile).ToString("MMM yyyy");
+            using (ProfileDialog dialog = new ProfileDialog(account.Name, since, saved, PictureFile, AboutFile))
+            {
+                dialog.ShowDialog(this);
+                if (dialog.LogOut)
+                {
+                    account.SignedIn = false;
+                    account.Save(AccountFile);
+                }
+            }
+        }
+
         void ShowAccount()
         {
             bool signedIn = account != null && account.SignedIn;
+            if (accountButton.Face != null) { accountButton.Face.Dispose(); accountButton.Face = null; }
+            if (signedIn) accountButton.Face = ProfileDialog.LoadFace(PictureFile);
             accountButton.Selected = signedIn;
             accountButton.Text = signedIn ? account.Name : account != null ? "Log in" : "Create account";
             accountButton.Invalidate();
@@ -1884,13 +2251,7 @@ namespace Flops
         {
             try
             {
-                if (account != null && account.SignedIn)
-                {
-                    if (MessageBox.Show(this, "Signed in as " + account.Name + ".\n\nLog out?", "Flops",
-                            MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-                    account.SignedIn = false;
-                    account.Save(AccountFile);
-                }
+                if (account != null && account.SignedIn) ShowProfile();
                 else
                 {
                     using (LoginDialog dialog = new LoginDialog(account))
@@ -1899,12 +2260,16 @@ namespace Flops
                         if (dialog.Delete)
                         {
                             File.Delete(AccountFile);
+                            File.Delete(PictureFile);
+                            File.Delete(AboutFile);
                             account = null;
                         }
                         else
                         {
                             account = dialog.Result;
                             account.Save(AccountFile);
+                            ShowAccount();
+                            ShowProfile();   // set up the profile right away
                         }
                     }
                 }
@@ -2832,6 +3197,8 @@ namespace Flops
         // asked = the person clicked the button, so always tell them the result
         void CheckForUpdates(bool asked)
         {
+            // the admin PC publishes updates, so never let an older online copy replace its file
+            if (!asked && File.Exists(TokenFile)) return;
             string url = UpdateLink();
             if (url == null)
             {
@@ -2876,6 +3243,107 @@ namespace Flops
             });
             worker.IsBackground = true;
             worker.Start();
+        }
+
+        // ---------- admin: publish an update ----------
+
+        string TokenFile { get { return Path.Combine(dir, "admin.dat"); } }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.Shift | Keys.A)) { OpenAdmin(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        void OpenAdmin()
+        {
+            string folder = Path.GetDirectoryName(Application.ExecutablePath);
+            using (AdminDialog dialog = new AdminDialog(TokenFile, Path.Combine(folder, "Flops.cs"), UpdateLink()))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                PushUpdate(dialog.ChosenFile, dialog.Token);
+            }
+        }
+
+        static WebClient GitHub(string token)
+        {
+            WebClient web = new WebClient();
+            web.Headers.Add("User-Agent", "Flops-admin");
+            web.Headers.Add("Accept", "application/vnd.github+json");
+            web.Headers.Add("Authorization", "Bearer " + token);
+            return web;
+        }
+
+        // test-build the file, upload it to GitHub, then install it here too
+        void PushUpdate(string path, string token)
+        {
+            string folder = Path.GetDirectoryName(Application.ExecutablePath);
+            string source = Path.Combine(folder, "Flops.new.cs");
+            string built = Path.Combine(folder, "Flops.new.exe");
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                System.Text.RegularExpressions.Match link = System.Text.RegularExpressions.Regex.Match(UpdateLink() ?? "",
+                    @"^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/(?:refs/heads/)?([^/]+)/(.+)$");
+                if (!link.Success) throw new Exception("update.txt needs your raw.githubusercontent.com link to Flops.cs.");
+                string api = "https://api.github.com/repos/" + link.Groups[1].Value + "/" + link.Groups[2].Value + "/contents/" + link.Groups[4].Value;
+                string branch = link.Groups[3].Value;
+
+                byte[] code = File.ReadAllBytes(path);
+                string text = System.Text.Encoding.UTF8.GetString(code);
+                if (!Normal(text).StartsWith("using ") || !text.Contains("namespace Flops"))
+                    throw new Exception("That isn't a Flops.cs file.");
+                if (!text.Contains("class AdminDialog"))
+                    throw new Exception("That file is an older copy without the admin panel.");
+                File.WriteAllBytes(source, code);
+                Compile(folder, source, built);   // stops here if it doesn't build
+
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;   // TLS 1.2
+                string sha = null;
+                try
+                {
+                    using (WebClient web = GitHub(token))
+                    {
+                        string info = web.DownloadString(api + "?ref=" + Uri.EscapeDataString(branch));
+                        System.Text.RegularExpressions.Match found = System.Text.RegularExpressions.Regex.Match(info, "\"sha\"\\s*:\\s*\"([0-9a-f]{40})\"");
+                        if (found.Success) sha = found.Groups[1].Value;
+                    }
+                }
+                catch (WebException ex)
+                {
+                    HttpWebResponse reply = ex.Response as HttpWebResponse;
+                    if (reply == null || reply.StatusCode != HttpStatusCode.NotFound) throw;
+                }
+
+                string body = "{\"message\":\"Flops update\",\"branch\":\"" + branch + "\",\"content\":\"" + Convert.ToBase64String(code) + "\"" +
+                              (sha == null ? "" : ",\"sha\":\"" + sha + "\"") + "}";
+                using (WebClient web = GitHub(token))
+                {
+                    web.Headers.Add("Content-Type", "application/json");
+                    web.UploadData(api, "PUT", System.Text.Encoding.UTF8.GetBytes(body));
+                }
+
+                MessageBox.Show(this, "Pushed. Open apps will ask to update within about 10 minutes.\n\nFlops will now restart with the new version.", "Flops");
+                string exe = Application.ExecutablePath, old = exe + ".old";
+                if (File.Exists(old)) File.Delete(old);
+                File.Move(exe, old);
+                try { File.Move(built, exe); }
+                catch (Exception) { File.Move(old, exe); throw; }
+                File.Copy(source, Path.Combine(folder, "Flops.cs"), true);
+                Program.Restart = true;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Could not finish the update.\n\n" + ex.Message +
+                    "\n\n401 or 403 means the token is wrong or lacks Contents write access.", "Flops");
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+                try { File.Delete(source); File.Delete(built); }
+                catch (Exception) { }
+            }
         }
 
         void InstallUpdate(byte[] latest)
