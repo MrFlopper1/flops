@@ -4493,7 +4493,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 }
                 Theme.DrawLogo(g, 16 * k, 10 * k, 40 * k);
                 Theme.Write(g, "FLOPS", brand, Theme.Text, new RectangleF(64 * k, 6 * k, 220 * k, 32 * k), StringAlignment.Near);
-                Theme.Write(g, "Crosshair overlay", small, Theme.Muted, new RectangleF(67 * k, 36 * k, 220 * k, 18 * k), StringAlignment.Near);
+                Theme.Write(g, "Crosshair overlay  \u2022  updated!", small, Theme.Muted, new RectangleF(67 * k, 36 * k, 220 * k, 18 * k), StringAlignment.Near);
                 Theme.Gradient(g, new RectangleF(0, bar.Height - 2 * k, bar.Width, 2 * k), 1);
             };
             bar.MouseDown += delegate(object o, MouseEventArgs e)
@@ -5181,7 +5181,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
 
         // what's new, typed in the admin panel (base64); filled in when pushing
-        const string BakedNotes = "QWRkIENoYW5nZWxvZyB0ZXN0";
+        const string BakedNotes = "VGVzdCBhZGRlZCBsaXR0bCB1cGRheWUgYWRkZWQgdXBkYXRlIHNjcmVlbg==";
 
         // reads the changelog out of the downloaded update
         static string NotesIn(string code)
