@@ -2493,8 +2493,19 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             return b;
         }
 
+        public string Token { get { return token; } }
+        public string UserName { get { return myName; } }
+
+        public void ShowPlayer(string who)
+        {
+            filter.Selected = 0;     // this clears the player filter, so set it afterwards
+            onlyUser = who;
+            page = 0;
+            Reload();
+        }
+
         // makes sure there is an account before doing something that needs one
-        bool Joined()
+        public bool Joined()
         {
             if (token != null) return true;
             LocalAccount local = LocalAccount.Load(Path.Combine(folder, "user.txt"));
@@ -2510,7 +2521,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             return true;
         }
 
-        void SignedOut()
+        public void SignedOut()
         {
             token = null;
             try { File.Delete(sessionFile); }
@@ -2671,6 +2682,186 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         }
     }
 
+
+    // one player on the Follow page; click to open their profile
+    class PlayerRow : Widget
+    {
+        public string Who = "", Info = "";
+        public Image Face;
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = Begin(e);
+            RectangleF r = new RectangleF(1, 1, Width - 3, Height - 3);
+            Theme.Fill(g, r, 12, Animator.Mix(Theme.Raised, Theme.Hover, Glow));
+            Theme.Stroke(g, r, 12, Animator.Mix(Theme.Line, Theme.Violet, Glow));
+            float d = Height - 16;
+            Cloud.Avatar(g, new RectangleF(10, 7, d, d), Face, Who);
+            Theme.Write(g, Who, Font, Theme.Text, new RectangleF(d + 22, 6, Width - d - 30, Height * 0.45f), StringAlignment.Near);
+            Theme.Write(g, Info, Font, Theme.Muted, new RectangleF(d + 22, Height * 0.48f, Width - d - 30, Height * 0.4f), StringAlignment.Near);
+        }
+    }
+
+    // The Follow page: find players, follow them, open their profiles
+    class FollowPage : Buffered
+    {
+        const int Slots = 6;
+        readonly PlayersPanel account;
+        readonly Action<string> showCrosshairs;
+        readonly TabStrip filter;
+        readonly TextBox search;
+        readonly PlayerRow[] rows = new PlayerRow[Slots];
+        readonly FButton[] follows = new FButton[Slots];
+        readonly bool[] following = new bool[Slots];
+        readonly FButton back, next, join;
+        readonly Label message;
+        int page, request;
+
+        public FollowPage(PlayersPanel players, Action<string> showTheirCrosshairs)
+        {
+            account = players;
+            showCrosshairs = showTheirCrosshairs;
+            SetBounds(0, 0, 546, 532);
+            BackColor = Theme.Panel;
+            Font = new Font("Segoe UI", 9.5f);
+
+            filter = new TabStrip();
+            filter.SetBounds(0, 1, 220, 30);
+            filter.Items = new string[] { "Find players", "Following" };
+            filter.Font = new Font("Segoe UI Semibold", 9.5f);
+            filter.Changed += delegate { page = 0; Reload(); };
+            Controls.Add(filter);
+
+            search = new TextBox();
+            search.SetBounds(236, 4, 210, 26);
+            search.BorderStyle = BorderStyle.FixedSingle;
+            search.BackColor = Theme.Raised;
+            search.ForeColor = Theme.Text;
+            search.Font = new Font("Segoe UI", 10.5f);
+            search.MaxLength = 20;
+            search.KeyDown += delegate(object o, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; page = 0; Reload(); }
+            };
+            Controls.Add(search);
+            Add("Search", 452, 0, 94, delegate { page = 0; Reload(); });
+
+            for (int i = 0; i < Slots; i++)
+            {
+                int slot = i, y = 42 + i * 66;
+                PlayerRow row = new PlayerRow();
+                row.SetBounds(0, y, 436, 58);
+                row.Font = new Font("Segoe UI Semibold", 10f);
+                row.Visible = false;
+                row.Click += delegate { See(rows[slot].Who); };
+                Controls.Add(row);
+                rows[i] = row;
+                follows[i] = Add("Follow", 444, y + 13, 102, delegate { Follow(slot); });
+                follows[i].Visible = false;
+            }
+
+            back = Add("< Back", 0, 442, 80, delegate { page--; Reload(); });
+            next = Add("Next >", 466, 442, 80, delegate { page++; Reload(); });
+            back.Visible = next.Visible = false;
+            message = new Label();
+            message.SetBounds(86, 446, 374, 40);
+            message.ForeColor = Theme.Muted;
+            message.TextAlign = ContentAlignment.TopCenter;
+            message.UseMnemonic = false;
+            Controls.Add(message);
+            join = Add("Join so people can follow you", 143, 492, 260, delegate { if (account.Joined()) Reload(); });
+            join.Accent = true;
+        }
+
+        FButton Add(string text, int x, int y, int w, EventHandler click)
+        {
+            FButton b = new FButton();
+            b.SetBounds(x, y, w, 32);
+            b.Text = text;
+            b.Font = new Font("Segoe UI Semibold", 9f);
+            b.Click += click;
+            Controls.Add(b);
+            return b;
+        }
+
+        public void Reload()
+        {
+            page = Math.Max(0, page);
+            int mine = ++request;       // only the newest answer counts
+            join.Visible = account.Token == null;
+            if (filter.Selected == 1 && account.Token == null)
+            {
+                Fill(new List<string[]>());
+                message.Text = "Join to start following players.";
+                return;
+            }
+            message.Text = "Loading...";
+            Cloud.Call(this, "flops_players", delegate(string reply)
+            {
+                if (mine != request) return;
+                if (reply == "ERR|login") { account.SignedOut(); Reload(); return; }
+                if (reply.StartsWith("ERR|")) { message.Text = reply.Substring(4); return; }
+                List<string[]> list = new List<string[]>();
+                foreach (string line in reply.Substring(3).Split(';'))     // OK|row;row;...
+                {
+                    string[] f = line.Split(',');
+                    if (f.Length >= 6) list.Add(f);
+                }
+                Fill(list);
+            }, "p_token", account.Token, "p_following", filter.Selected == 1 ? "true" : "false", "p_search", search.Text.Trim(), "p_page", page.ToString());
+        }
+
+        void Fill(List<string[]> list)
+        {
+            for (int i = 0; i < Slots; i++)
+            {
+                if (rows[i].Face != null) { rows[i].Face.Dispose(); rows[i].Face = null; }
+                bool used = i < list.Count;
+                rows[i].Visible = used;
+                follows[i].Visible = false;
+                if (!used) continue;
+                string[] f = list[i];
+                try { rows[i].Who = Cloud.FromB64(f[0]); }
+                catch (FormatException) { rows[i].Visible = false; continue; }
+                rows[i].Face = Cloud.Picture(f[1]);
+                bool me = f[5] == "1";
+                rows[i].Info = f[2] + " followers  |  " + f[3] + " crosshairs" + (me ? "  |  this is you" : "");
+                following[i] = f[4] == "1";
+                follows[i].Text = following[i] ? "Unfollow" : "Follow";
+                follows[i].Accent = !following[i];
+                follows[i].Visible = !me;
+                rows[i].Invalidate();
+                follows[i].Invalidate();
+            }
+            back.Visible = page > 0;
+            next.Visible = list.Count > Slots;     // the server sends one extra if there is more
+            message.Text = list.Count > 0 ? "Click a player to see their profile."
+                : filter.Selected == 1 ? "You aren't following anyone yet." : "No players found.";
+        }
+
+        void Follow(int slot)
+        {
+            string who = rows[slot].Who;
+            bool on = !following[slot];
+            if (!account.Joined()) return;
+            Cloud.Call(this, "flops_follow", delegate(string reply)
+            {
+                if (reply == "ERR|login") { account.SignedOut(); }
+                else if (reply.StartsWith("ERR|")) { message.Text = reply.Substring(4); return; }
+                Reload();
+            }, "p_token", account.Token, "p_name", who, "p_on", on ? "true" : "false");
+        }
+
+        void See(string who)
+        {
+            using (PlayerProfileDialog profile = new PlayerProfileDialog(who, account.Token))
+            {
+                profile.ShowDialog(FindForm());
+                if (profile.ShowTheirs) showCrosshairs(who);
+                else if (profile.FollowChanged) Reload();
+            }
+        }
+    }
     static class Hsv
     {
         public static Color From(float h, float s, float v)
@@ -2816,6 +3007,13 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                     g.DrawLine(p, x + 6.5f * u, y + 8.5f * u, x + 6.5f * u, y + 13.5f * u);
                     using (SolidBrush b = new SolidBrush(ink))
                         g.FillEllipse(b, x + 14 * u, y + 9 * u, 4 * u, 4 * u);
+                }
+                else if (Glyph == 4)     // two people
+                {
+                    g.DrawEllipse(p, x + 4 * u, y + 2 * u, 8 * u, 8 * u);
+                    g.DrawArc(p, x, y + 12 * u, 16 * u, 16 * u, 180, 180);
+                    g.DrawArc(p, x + 12 * u, y + 3 * u, 7 * u, 7 * u, 270, 270);
+                    g.DrawArc(p, x + 10 * u, y + 13 * u, 13 * u, 14 * u, 270, 90);
                 }
                 else
                 {
@@ -3937,6 +4135,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             BuildCrosshair(AddMainPage("Crosshair", 0));
             BuildVideo(AddMainPage("Video", 1));
             BuildStream(AddMainPage("Stream", 2));
+            BuildFollow(AddMainPage("Follow", 4));
             BuildSettings(AddMainPage("Settings", 3));
             BuildRight();
             ShowMain(0);
@@ -4433,6 +4632,18 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         {
             StreamPage stream = Place(p, new StreamPage(dir), 0, 0, 546, 532);
             FormClosed += delegate { stream.Stop(); };
+        }
+
+        void BuildFollow(Panel p)
+        {
+            FollowPage follow = Place(p, new FollowPage(players, delegate(string who)
+            {
+                ShowMain(0);
+                crossTabs.Selected = 0;
+                communityTabs.Selected = 3;
+                players.ShowPlayer(who);
+            }), 0, 0, 546, 532);
+            nav[nav.Count - 1].Click += delegate { follow.Reload(); };
         }
 
         Panel AddMainPage(string name, int glyph)
@@ -5181,7 +5392,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
 
         // what's new, typed in the admin panel (base64); filled in when pushing
-        const string BakedNotes = "VGVzdCBhZGRlZCBsaXR0bCB1cGRheWUgYWRkZWQgdXBkYXRlIHNjcmVlbg==";
+        const string BakedNotes = "IyMjIE5ldyBGZWF0dXJlOiBGb2xsb3cgVGFiCgotIEFkZGVkIGEgbmV3ICoqRm9sbG93KiogdGFiLgotIEZvbGxvdyB5b3VyIGZhdm9yaXRlIENyb3NzaGFpciBDcmVhdG9ycyBhbmQga2VlcCB0cmFjayBvZiB0aGVpciBjb250ZW50LgotIEdldCBub3RpZmllZCB3aGVuIGNyZWF0b3JzIHlvdSBmb2xsb3cgdXBsb2FkIG5ldyBjcm9zc2hhaXJzLgotIFZpZXcgYWxsIHlvdXIgZm9sbG93ZWQgY3JlYXRvcnMgaW4gb25lIGNvbnZlbmllbnQgcGxhY2UuCi0gRGlzY292ZXIgbmV3IGNyZWF0b3JzIGFuZCBleHBsb3JlIHRoZWlyIGNyb3NzaGFpciBjb2xsZWN0aW9ucy4KLSBFYXNpbHkgZm9sbG93IGFuZCB1bmZvbGxvdyBjcmVhdG9ycyBhdCBhbnkgdGltZS4=";
 
         // reads the changelog out of the downloaded update
         static string NotesIn(string code)
