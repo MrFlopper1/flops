@@ -3601,12 +3601,148 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
     }
 
     // Opened with Ctrl+Shift+A. Useless without a token for the owner's repository.
+    // The update window: what's new, with a loading bar under it
+    class UpdateDialog : Form
+    {
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        readonly Action<Action<int, string>> install;
+        readonly Buffered bar;
+        readonly Label status;
+        readonly FButton go, quit;
+        float shown;
+        int target, hold;
+        bool working, finished;
+        public string Problem = "";
+
+        public UpdateDialog(string notes, Action<Action<int, string>> installer)
+        {
+            install = installer;
+            SuspendLayout();
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "Flops update";
+            Font = new Font("Segoe UI", 9.5f);
+            BackColor = Theme.Panel;
+            ForeColor = Theme.Text;
+            ClientSize = new Size(420, 370);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+
+            Label heading = Line(18, 34, "A new update is out");
+            heading.Font = new Font("Segoe UI Semibold", 15f);
+            Line(62, 20, "WHAT'S NEW").ForeColor = Theme.Muted;
+
+            TextBox log = new TextBox();
+            log.SetBounds(20, 86, 380, 160);
+            log.Multiline = true;
+            log.ReadOnly = true;
+            log.TabStop = false;
+            log.ScrollBars = notes.Length > 250 ? ScrollBars.Vertical : ScrollBars.None;
+            log.BorderStyle = BorderStyle.FixedSingle;
+            log.BackColor = Theme.Raised;
+            log.ForeColor = Theme.Text;
+            log.Font = new Font("Segoe UI", 10.5f);
+            log.Text = notes;
+            Controls.Add(log);
+
+            bar = new Buffered();
+            bar.SetBounds(20, 260, 380, 14);
+            bar.Paint += delegate(object o, PaintEventArgs e)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Theme.Fill(e.Graphics, new RectangleF(0, 0, bar.Width - 1, bar.Height - 1), (bar.Height - 1) / 2f, Theme.Raised);
+                float width = (bar.Width - 1) * shown / 100f;
+                if (width >= bar.Height) Theme.Gradient(e.Graphics, new RectangleF(0, 0, width, bar.Height - 1), (bar.Height - 1) / 2f);
+            };
+            Controls.Add(bar);
+            status = Line(280, 22, "You need this update to keep using Flops.");
+            status.ForeColor = Theme.Muted;
+
+            go = new FButton();
+            go.Text = "Install update";
+            go.Accent = true;
+            go.SetBounds(20, 316, 246, 36);
+            go.Click += delegate { Begin(); };
+            Controls.Add(go);
+            quit = new FButton();
+            quit.Text = "Close Flops";
+            quit.SetBounds(276, 316, 124, 36);
+            quit.Click += delegate { DialogResult = DialogResult.Cancel; };
+            Controls.Add(quit);
+            ResumeLayout(false);
+
+            timer.Interval = 30;
+            timer.Tick += delegate { Step(); };
+        }
+
+        Label Line(int y, int height, string text)
+        {
+            Label l = new Label();
+            l.SetBounds(20, y, 380, height);
+            l.Text = text;
+            Controls.Add(l);
+            return l;
+        }
+
+        void Begin()
+        {
+            if (working) return;
+            working = true;
+            go.Visible = quit.Visible = false;
+            timer.Start();
+            Thread worker = new Thread(delegate()
+            {
+                try
+                {
+                    install(delegate(int percent, string what)
+                    {
+                        BeginInvoke((MethodInvoker)delegate { target = percent; status.Text = what; });
+                    });
+                    BeginInvoke((MethodInvoker)delegate { target = 100; status.Text = "Done! Restarting..."; finished = true; });
+                }
+                catch (Exception ex)
+                {
+                    string reason = ex.Message;
+                    BeginInvoke((MethodInvoker)delegate { Problem = reason; working = false; DialogResult = DialogResult.Abort; });
+                }
+            });
+            worker.Start();
+        }
+
+        // the bar glides toward where the install has got to
+        void Step()
+        {
+            shown = Math.Min(target, shown + Math.Max(0.25f, (target - shown) * 0.07f));
+            bar.Invalidate();
+            if (finished && shown >= 100 && ++hold > 20)     // leave the full bar up for a moment
+            {
+                working = false;
+                timer.Stop();
+                DialogResult = DialogResult.OK;
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (working && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;   // don't stop halfway
+            base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) timer.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     class AdminDialog : Form
     {
         readonly string tokenFile;
         readonly TextBox token, file;
         readonly Label status;
-        public string ChosenFile, Token;
+        public string ChosenFile, Token, Notes = "";
 
         public AdminDialog(string tokenPath, string defaultFile, string link)
         {
@@ -3619,7 +3755,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             Font = new Font("Segoe UI", 9.5f);
             BackColor = Theme.Panel;
             ForeColor = Theme.Text;
-            ClientSize = new Size(440, 340);
+            ClientSize = new Size(440, 480);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -3655,7 +3791,15 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 }
             };
 
-            FButton push = AddButton("Push update to everyone", 20, 196, 400);
+            AddLabel("CHANGELOG (everyone sees this when updating)", 196);
+            TextBox log = AddBox(220, 400);
+            log.Multiline = true;
+            log.AcceptsReturn = true;
+            log.ScrollBars = ScrollBars.Vertical;
+            log.MaxLength = 600;
+            log.Height = 110;
+
+            FButton push = AddButton("Push update to everyone", 20, 342, 400);
             push.Accent = true;
             push.Click += delegate
             {
@@ -3666,10 +3810,11 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 catch (Exception ex) { status.Text = ex.Message; return; }
                 Token = token.Text.Trim();
                 ChosenFile = file.Text;
+                Notes = log.Text.Trim();
                 DialogResult = DialogResult.OK;
             };
 
-            status = AddLabel("Pick the new Flops.cs, then push. Flops finds your GitHub repo by itself.", 244);
+            status = AddLabel("Pick the new Flops.cs, then push. Flops finds your GitHub repo by itself.", 388);
             status.Height = 76;
             ResumeLayout(false);
         }
@@ -5033,7 +5178,23 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         }
 
         // Filled in by the admin panel when it pushes, so friends' copies always know where to look.
-        const string BakedLink = "";
+        const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
+
+        // what's new, typed in the admin panel (base64); filled in when pushing
+        const string BakedNotes = "QWRkIENoYW5nZWxvZyB0ZXN0";
+
+        // reads the changelog out of the downloaded update
+        static string NotesIn(string code)
+        {
+            try
+            {
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(code, @"const string BakedNotes = ""([A-Za-z0-9+/=]*)"";");
+                string notes = m.Success ? System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value)).Trim() : "";
+                if (notes.Length > 0) return notes.Replace("\r", "").Replace("\n", "\r\n");
+            }
+            catch (FormatException) { }
+            return "Small fixes and improvements.";
+        }
 
         static string UpdateLink()
         {
@@ -5116,7 +5277,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             using (AdminDialog dialog = new AdminDialog(TokenFile, Path.Combine(folder, "Flops.cs"), UpdateLink()))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                PushUpdate(dialog.ChosenFile, dialog.Token);
+                PushUpdate(dialog.ChosenFile, dialog.Token, dialog.Notes);
             }
         }
 
@@ -5189,7 +5350,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         }
 
         // test-build the file, upload it to GitHub, then install it here too
-        void PushUpdate(string path, string token)
+        void PushUpdate(string path, string token, string notes)
         {
             string folder = Path.GetDirectoryName(Application.ExecutablePath);
             string source = Path.Combine(folder, "Flops.new.cs");
@@ -5222,14 +5383,14 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 string api = "https://api.github.com/repos/" + owner + "/" + repo + "/contents/Flops.cs";
                 string link = "https://raw.githubusercontent.com/" + owner + "/" + repo + "/" + branch + "/Flops.cs";
 
-                // write the link into the app itself, then build that exact file
+                // write the link and the changelog into the app itself, then build that exact file
                 System.Text.RegularExpressions.Regex baked = new System.Text.RegularExpressions.Regex(@"const string BakedLink = ""[^""]*"";");
-                if (baked.IsMatch(text))
-                {
-                    code = System.Text.Encoding.UTF8.GetBytes(baked.Replace(text, "const string BakedLink = \"" + link + "\";", 1));
-                    File.WriteAllBytes(source, code);
-                    Compile(folder, source, built);
-                }
+                System.Text.RegularExpressions.Regex news = new System.Text.RegularExpressions.Regex(@"const string BakedNotes = ""[^""]*"";");
+                text = baked.Replace(text, "const string BakedLink = \"" + link + "\";", 1);
+                text = news.Replace(text, "const string BakedNotes = \"" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(notes)) + "\";", 1);
+                code = System.Text.Encoding.UTF8.GetBytes(text);
+                File.WriteAllBytes(source, code);
+                Compile(folder, source, built);
 
                 // a 409 can be temporary (GitHub still processing an earlier change), so try again
                 for (int attempt = 1; ; attempt++)
@@ -5328,43 +5489,46 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             if (updating) return;
             updating = true;
             ShowSettings();
-            if (MessageBox.Show(this, "A new Flops update is out. You need to install it to keep using the app.\n\n" +
-                    "OK = install now and restart\nCancel = close Flops", "Update required",
-                    MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+            string text = System.Text.Encoding.UTF8.GetString(latest);
+            using (UpdateDialog window = new UpdateDialog(NotesIn(text), delegate(Action<int, string> report) { InstallFiles(latest, report); }))
             {
-                Close();
-                return;
+                DialogResult result = window.ShowDialog(this);
+                if (result == DialogResult.OK) { Program.Restart = true; Close(); }
+                else if (result == DialogResult.Abort)
+                {
+                    // a broken upload must not lock everyone out
+                    skipped = Normal(text);
+                    updating = false;
+                    MessageBox.Show(this, "Update failed, so your current app was kept.\n\n" + window.Problem, "Flops");
+                }
+                else Close();
             }
+        }
 
+        // runs in the background while the update window shows the bar
+        static void InstallFiles(byte[] latest, Action<int, string> report)
+        {
             string folder = Path.GetDirectoryName(Application.ExecutablePath);
             string source = Path.Combine(folder, "Flops.new.cs");
             string built = Path.Combine(folder, "Flops.new.exe");
             try
             {
-                Cursor = Cursors.WaitCursor;
+                report(15, "Saving the new files...");
                 File.WriteAllBytes(source, latest);
+                report(85, "Building the new version...");
                 Compile(folder, source, built);
 
                 // Windows lets a running exe be renamed, so swap the files and restart
+                report(95, "Installing...");
                 string exe = Application.ExecutablePath, old = exe + ".old";
                 if (File.Exists(old)) File.Delete(old);
                 File.Move(exe, old);
                 try { File.Move(built, exe); }
                 catch (Exception) { File.Move(old, exe); throw; }
                 File.Copy(source, Path.Combine(folder, "Flops.cs"), true);
-                Program.Restart = true;
-                Close();
-            }
-            catch (Exception ex)
-            {
-                // a broken upload must not lock everyone out
-                skipped = Normal(System.Text.Encoding.UTF8.GetString(latest));
-                updating = false;
-                MessageBox.Show(this, "Update failed, so your current app was kept.\n\n" + ex.Message, "Flops");
             }
             finally
             {
-                Cursor = Cursors.Default;
                 try { File.Delete(source); File.Delete(built); }
                 catch (Exception) { }
             }
