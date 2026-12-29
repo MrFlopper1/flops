@@ -2218,7 +2218,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         public string Id, Name, Title;
         public Settings Preset;
         public Image Face;
-        public bool Mine, Following, CanDelete, Owner;
+        public bool Mine, Following, CanDelete, Owner, CanBan;
     }
 
     // one published crosshair: the preview (click to use) and who made it (click to see them)
@@ -2489,7 +2489,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         readonly Action<Settings> use;
         readonly TabStrip filter;
         readonly PlayerCard[] cards = new PlayerCard[Slots];
-        readonly FButton[] follows = new FButton[Slots], removes = new FButton[Slots];
+        readonly FButton[] follows = new FButton[Slots], removes = new FButton[Slots], bans = new FButton[Slots];
         readonly FButton back, next, everyone;
         readonly Label message;
         string token, myName, onlyUser;
@@ -2536,7 +2536,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 cards[i] = card;
                 follows[i] = Button(this, "Follow", x, y + 138, 100, delegate { Follow(cards[slot].Item); });
                 removes[i] = Button(this, "Report", x + 104, y + 138, 72, delegate { Remove(cards[slot].Item); });
-                follows[i].Visible = removes[i].Visible = false;
+                bans[i] = Button(this, "Ban", x + 128, y + 138, 48, delegate { Ban(cards[slot].Item); });
+                follows[i].Visible = removes[i].Visible = bans[i].Visible = false;
             }
 
             back = Button(this, "< Back", 0, 394, 80, delegate { page--; Reload(); });
@@ -2653,6 +2654,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                         item.Following = f[6] == "1";
                         item.CanDelete = f[7] == "1";
                         item.Owner = f.Length > 8 && f[8] == "1";
+                        item.CanBan = f.Length > 9 && f[9] == "1";
                         list.Add(item);
                     }
                     catch (Exception) { }   // skip a damaged one
@@ -2672,7 +2674,14 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 cards[i].Invalidate();
                 follows[i].Visible = used && !list[i].Mine;
                 removes[i].Visible = used;
+                bans[i].Visible = used && list[i].CanBan;
                 if (!used) continue;
+                // make room for the founder's Ban button (sizes follow the screen scaling)
+                int w = cards[i].Width, left = cards[i].Left, top = follows[i].Top, h = follows[i].Height;
+                bool three = list[i].CanBan;
+                follows[i].SetBounds(left, top, w * (three ? 66 : 100) / 176, h);
+                removes[i].SetBounds(left + w * (three ? 69 : 104) / 176, top, w * (three ? 56 : 72) / 176, h);
+                bans[i].SetBounds(left + w * 128 / 176, top, w * 48 / 176, h);
                 follows[i].Text = list[i].Following ? "Unfollow" : "Follow";
                 removes[i].Text = list[i].CanDelete ? "Delete" : "Report";
                 follows[i].Invalidate();
@@ -2737,6 +2746,18 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             }, "p_token", token, "p_name", item.Name, "p_on", on ? "true" : "false");
         }
 
+        void Ban(Shared item)
+        {
+            if (item == null || !Joined()) return;
+            if (MessageBox.Show(FindForm(), "Ban " + item.Name + "? Their crosshairs and profile get hidden and they can't publish.\n\nYou can unban them on the Follow page.", "Flops", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            Cloud.Call(this, "flops_ban", delegate(string reply)
+            {
+                if (reply.StartsWith("ERR|")) { message.Text = reply.Substring(4); return; }
+                page = 0;
+                Reload();
+            }, "p_token", token, "p_name", item.Name, "p_on", "true");
+        }
+
         void Remove(Shared item)
         {
             if (item == null || !Joined()) return;
@@ -2784,8 +2805,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         readonly TabStrip filter;
         readonly TextBox search;
         readonly PlayerRow[] rows = new PlayerRow[Slots];
-        readonly FButton[] follows = new FButton[Slots];
-        readonly bool[] following = new bool[Slots];
+        readonly FButton[] follows = new FButton[Slots], bans = new FButton[Slots];
+        readonly bool[] following = new bool[Slots], banned = new bool[Slots];
         readonly FButton back, next, join;
         readonly Label message;
         int page, request;
@@ -2831,6 +2852,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 rows[i] = row;
                 follows[i] = Add("Follow", 444, y + 13, 102, delegate { Follow(slot); });
                 follows[i].Visible = false;
+                bans[i] = Add("Ban", 444, y + 30, 102, delegate { Ban(slot); });
+                bans[i].Visible = false;
             }
 
             back = Add("< Back", 0, 442, 80, delegate { page--; Reload(); });
@@ -2892,6 +2915,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 bool used = i < list.Count;
                 rows[i].Visible = used;
                 follows[i].Visible = false;
+                bans[i].Visible = false;
                 if (!used) continue;
                 string[] f = list[i];
                 try { rows[i].Who = Cloud.FromB64(f[0]); }
@@ -2903,7 +2927,18 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 following[i] = f[4] == "1";
                 follows[i].Text = following[i] ? "Unfollow" : "Follow";
                 follows[i].Accent = !following[i];
-                follows[i].Visible = !me;
+                banned[i] = f.Length > 7 && f[7] == "1";
+                bool canBan = f.Length > 8 && f[8] == "1" && !me;
+                if (banned[i]) rows[i].Info = "BANNED  |  " + rows[i].Info;
+                follows[i].Visible = !me && !banned[i];
+                bans[i].Visible = canBan;
+                bans[i].Text = banned[i] ? "Unban" : "Ban";
+                // stacked when there are two buttons (sizes follow the screen scaling)
+                int top = rows[i].Top, tall = rows[i].Height, x = follows[i].Left, w = follows[i].Width;
+                if (canBan) follows[i].SetBounds(x, top, w, tall / 2 - 1);
+                else follows[i].SetBounds(x, top + tall * 13 / 58, w, tall * 32 / 58);
+                bans[i].SetBounds(x, banned[i] ? top + tall / 4 : top + tall / 2 + 1, w, tall / 2 - 1);
+                bans[i].Invalidate();
                 rows[i].Invalidate();
                 follows[i].Invalidate();
             }
@@ -2911,6 +2946,20 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             next.Visible = list.Count > Slots;     // the server sends one extra if there is more
             message.Text = list.Count > 0 ? "Click a player to see their profile."
                 : filter.Selected == 1 ? "You aren't following anyone yet." : "No players found.";
+        }
+
+        void Ban(int slot)
+        {
+            string who = rows[slot].Who;
+            bool on = !banned[slot];
+            if (!account.Joined()) return;
+            string question = on ? "Ban " + who + "? Their crosshairs and profile get hidden and they can't publish." : "Unban " + who + "?";
+            if (MessageBox.Show(FindForm(), question, "Flops", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            Cloud.Call(this, "flops_ban", delegate(string reply)
+            {
+                if (reply.StartsWith("ERR|")) { message.Text = reply.Substring(4); return; }
+                Reload();
+            }, "p_token", account.Token, "p_name", who, "p_on", on ? "true" : "false");
         }
 
         void Follow(int slot)
@@ -5479,7 +5528,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         public const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
 
         // what's new, typed in the admin panel (base64); filled in when pushing
-        const string BakedNotes = "QWRkIEZvdW5kZXIgYWRtaW4gc3R1ZmY=";
+        const string BakedNotes = "QWRkZWQgQWRtaW4gcm9sZSBzdHVmZg==";
 
         // reads the changelog out of the downloaded update
         static string NotesIn(string code)
