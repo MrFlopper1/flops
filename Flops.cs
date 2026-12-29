@@ -2202,20 +2202,27 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
     // the gold frame and tag that mark the founder in the player lists
     static class FounderFrame
     {
+        public static readonly Color RoleColor = Color.FromArgb(34, 211, 238);
+
         public static void Draw(Graphics g, RectangleF r, float radius, RectangleF tag)
         {
             Theme.Stroke(g, r, radius, Crown.Gold);
             Theme.Stroke(g, RectangleF.Inflate(r, -1, -1), radius - 1, Crown.Gold);
             Theme.Stroke(g, RectangleF.Inflate(r, -3, -3), radius - 3, Color.FromArgb(90, Crown.Gold));
-            Theme.Fill(g, tag, tag.Height / 2, Crown.Gold);
-            using (Font small = new Font("Segoe UI", tag.Height * 0.62f, FontStyle.Bold, GraphicsUnit.Pixel))
-                Theme.Write(g, "FOUNDER", small, Color.FromArgb(50, 30, 0), tag, StringAlignment.Center);
+            Tag(g, tag, "FOUNDER", Crown.Gold);
+        }
+
+        public static void Tag(Graphics g, RectangleF tag, string text, Color fill)
+        {
+            Theme.Fill(g, tag, tag.Height / 2, fill);
+            using (Font small = new Font("Segoe UI", tag.Height * 0.6f, FontStyle.Bold, GraphicsUnit.Pixel))
+                Theme.Write(g, text.ToUpper(), small, Color.FromArgb(14, 20, 30), tag, StringAlignment.Center);
         }
     }
 
     class Shared
     {
-        public string Id, Name, Title;
+        public string Id, Name, Title, Role = "";
         public Settings Preset;
         public Image Face;
         public bool Mine, Following, CanDelete, Owner, CanBan;
@@ -2255,6 +2262,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             Renderer.Draw(g, Item.Preset, 0);
             g.Restore(state);
             if (Item.Owner) FounderFrame.Draw(g, r, 12, new RectangleF(Width * 0.07f, Height * 0.085f, Width * 0.36f, Height * 0.12f));
+            else if (Item.Role.Length > 0) FounderFrame.Tag(g, new RectangleF(Width * 0.07f, Height * 0.085f, Width * 0.56f, Height * 0.12f), Item.Role, FounderFrame.RoleColor);
 
             Theme.Write(g, Item.Title, Font, Theme.Text, new RectangleF(8, Height * 0.56f, Width - 16, Height * 0.14f), StringAlignment.Center);
             float d = Height * 0.19f;
@@ -2454,7 +2462,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 about.Text = Cloud.FromB64(f[3]);
                 owner = f.Length > 8 && f[8] == "1";
                 title.ForeColor = owner ? Crown.Gold : Theme.Text;
-                counts = (owner ? "FOUNDER  |  " : "") + f[4] + " followers  |  " + f[5] + " crosshairs";
+                string role = f.Length > 9 ? Cloud.FromB64(f[9]) : "";
+                counts = (owner ? "FOUNDER  |  " : role.Length > 0 ? role.ToUpper() + "  |  " : "") + f[4] + " followers  |  " + f[5] + " crosshairs";
                 numbers.Text = counts;
                 following = f[6] == "1";
                 mine = f[7] == "1";
@@ -2655,6 +2664,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                         item.CanDelete = f[7] == "1";
                         item.Owner = f.Length > 8 && f[8] == "1";
                         item.CanBan = f.Length > 9 && f[9] == "1";
+                        if (f.Length > 10) item.Role = Cloud.FromB64(f[10]);
                         list.Add(item);
                     }
                     catch (Exception) { }   // skip a damaged one
@@ -2776,7 +2786,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
     // one player on the Follow page; click to open their profile
     class PlayerRow : Widget
     {
-        public string Who = "", Info = "";
+        public string Who = "", Info = "", Role = "";
         public Image Face;
         public bool Owner;
 
@@ -2792,6 +2802,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             if (Owner) Crown.Draw(g, spot);
             Theme.Write(g, Who, Font, Owner ? Crown.Gold : Theme.Text, new RectangleF(d + 22, 6, Width - d - 30, Height * 0.45f), StringAlignment.Near);
             if (Owner) FounderFrame.Draw(g, r, 12, new RectangleF(Width - 92, (Height - 20) / 2f, 78, 20));
+            else if (Role.Length > 0) FounderFrame.Tag(g, new RectangleF(Width - Width * 0.28f, Height * 0.33f, Width * 0.25f, Height * 0.34f), Role, FounderFrame.RoleColor);
             Theme.Write(g, Info, Font, Theme.Muted, new RectangleF(d + 22, Height * 0.48f, Width - d - 30, Height * 0.4f), StringAlignment.Near);
         }
     }
@@ -2923,6 +2934,9 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 rows[i].Face = Cloud.Picture(f[1]);
                 bool me = f[5] == "1";
                 rows[i].Owner = f.Length > 6 && f[6] == "1";
+                rows[i].Role = "";
+                try { if (f.Length > 9) rows[i].Role = Cloud.FromB64(f[9]); }
+                catch (FormatException) { }
                 rows[i].Info = f[2] + " followers  |  " + f[3] + " crosshairs" + (me ? "  |  this is you" : "");
                 following[i] = f[4] == "1";
                 follows[i].Text = following[i] ? "Unfollow" : "Follow";
@@ -2983,6 +2997,130 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 if (profile.ShowTheirs) showCrosshairs(who);
                 else if (profile.FollowChanged) Reload();
             }
+        }
+    }
+
+    // Founder only: give players a role like Co Owner, or take it away
+    class RolesPage : Buffered
+    {
+        readonly PlayersPanel account;
+        readonly TextBox who;
+        readonly ComboBox role;
+        readonly ListBox holders;
+        readonly Label message;
+        readonly List<string[]> shown = new List<string[]>();
+
+        public RolesPage(PlayersPanel players)
+        {
+            account = players;
+            SetBounds(0, 0, 546, 532);
+            BackColor = Theme.Panel;
+            Font = new Font("Segoe UI", 9.5f);
+
+            Caption("Roles", 0, new Font("Segoe UI Semibold", 14f), Theme.Text, 30);
+            Caption("PLAYER USERNAME", 46, Font, Theme.Muted, 20);
+            who = new TextBox();
+            who.SetBounds(0, 68, 260, 26);
+            who.BorderStyle = BorderStyle.FixedSingle;
+            who.BackColor = Theme.Raised;
+            who.ForeColor = Theme.Text;
+            who.Font = new Font("Segoe UI", 10.5f);
+            who.MaxLength = 20;
+            Controls.Add(who);
+
+            Caption("ROLE (pick one or type a new one)", 108, Font, Theme.Muted, 20);
+            role = new ComboBox();
+            role.SetBounds(0, 130, 260, 26);
+            role.FlatStyle = FlatStyle.Flat;
+            role.BackColor = Theme.Raised;
+            role.ForeColor = Theme.Text;
+            role.Font = new Font("Segoe UI", 10.5f);
+            role.MaxLength = 16;
+            role.Items.Add("Co Owner");
+            role.Text = "Co Owner";
+            Controls.Add(role);
+
+            Add("Give role", 0, 174, 126, delegate { Set(role.Text.Trim()); }).Accent = true;
+            Add("Remove role", 134, 174, 126, delegate { Set(""); });
+            message = Caption("", 216, Font, Theme.Muted, 40);
+
+            Caption("PEOPLE WITH ROLES", 264, Font, Theme.Muted, 20);
+            holders = new ListBox();
+            holders.SetBounds(0, 288, 546, 200);
+            holders.BorderStyle = BorderStyle.FixedSingle;
+            holders.BackColor = Theme.Raised;
+            holders.ForeColor = Theme.Text;
+            holders.Font = new Font("Segoe UI", 10.5f);
+            holders.IntegralHeight = false;
+            holders.SelectedIndexChanged += delegate
+            {
+                int i = holders.SelectedIndex;
+                if (i < 0 || i >= shown.Count) return;
+                who.Text = shown[i][0];
+                role.Text = shown[i][1];
+            };
+            Controls.Add(holders);
+        }
+
+        Label Caption(string text, int y, Font font, Color color, int height)
+        {
+            Label l = new Label();
+            l.SetBounds(0, y, 546, height);
+            l.Text = text;
+            l.Font = font;
+            l.ForeColor = color;
+            l.UseMnemonic = false;
+            Controls.Add(l);
+            return l;
+        }
+
+        FButton Add(string text, int x, int y, int w, EventHandler click)
+        {
+            FButton b = new FButton();
+            b.SetBounds(x, y, w, 34);
+            b.Text = text;
+            b.Font = new Font("Segoe UI Semibold", 9f);
+            b.Click += click;
+            Controls.Add(b);
+            return b;
+        }
+
+        public void Reload()
+        {
+            if (account.Token == null) { message.Text = "Join on the Follow page as MrFlopper first."; return; }
+            Cloud.Call(this, "flops_roles", delegate(string reply)
+            {
+                if (reply.StartsWith("ERR|")) { message.Text = reply.Substring(4); return; }
+                shown.Clear();
+                holders.Items.Clear();
+                foreach (string line in reply.Substring(3).Split(';'))
+                {
+                    string[] f = line.Split(',');
+                    if (f.Length < 2) continue;
+                    try
+                    {
+                        string[] pair = { Cloud.FromB64(f[0]), Cloud.FromB64(f[1]) };
+                        shown.Add(pair);
+                        holders.Items.Add(pair[0] + "   -   " + pair[1]);
+                    }
+                    catch (FormatException) { }
+                }
+            }, "p_token", account.Token);
+        }
+
+        void Set(string value)
+        {
+            string name = who.Text.Trim();
+            if (name.Length == 0) { message.Text = "Type the player's username."; return; }
+            if (!account.Joined()) return;
+            message.Text = "Saving...";
+            Cloud.Call(this, "flops_role", delegate(string reply)
+            {
+                if (reply == "ERR|login") { account.SignedOut(); return; }
+                if (reply.StartsWith("ERR|")) { message.Text = reply.Substring(4); return; }
+                message.Text = value.Length > 0 ? name + " is now " + value + "." : "Removed " + name + "'s role.";
+                Reload();
+            }, "p_token", account.Token, "p_name", name, "p_role", value);
         }
     }
     static class Hsv
@@ -3130,6 +3268,11 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                     g.DrawLine(p, x + 6.5f * u, y + 8.5f * u, x + 6.5f * u, y + 13.5f * u);
                     using (SolidBrush b = new SolidBrush(ink))
                         g.FillEllipse(b, x + 14 * u, y + 9 * u, 4 * u, 4 * u);
+                }
+                else if (Glyph == 5)     // crown
+                {
+                    g.DrawPolygon(p, new PointF[] { new PointF(x + 2 * u, y + 18 * u), new PointF(x, y + 5 * u), new PointF(x + 6 * u, y + 10 * u),
+                        new PointF(x + 11 * u, y + 2 * u), new PointF(x + 16 * u, y + 10 * u), new PointF(x + 22 * u, y + 5 * u), new PointF(x + 20 * u, y + 18 * u) });
                 }
                 else if (Glyph == 4)     // two people
                 {
@@ -4271,6 +4414,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             BuildStream(AddMainPage("Stream", 2));
             BuildFollow(AddMainPage("Follow", 4));
             BuildSettings(AddMainPage("Settings", 3));
+            // only the founder's PC (the one with the admin token) gets this page
+            if (File.Exists(TokenFile)) BuildRoles(AddMainPage("Roles", 5));
             BuildRight();
             ShowMain(0);
             Opacity = 0;
@@ -4768,6 +4913,12 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         {
             StreamPage stream = Place(p, new StreamPage(dir), 0, 0, 546, 532);
             FormClosed += delegate { stream.Stop(); };
+        }
+
+        void BuildRoles(Panel p)
+        {
+            RolesPage roles = Place(p, new RolesPage(players), 0, 0, 546, 532);
+            nav[nav.Count - 1].Click += delegate { roles.Reload(); };
         }
 
         void BuildFollow(Panel p)
@@ -5528,7 +5679,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         public const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
 
         // what's new, typed in the admin panel (base64); filled in when pushing
-        const string BakedNotes = "QWRkZWQgQWRtaW4gcm9sZSBzdHVmZg==";
+        const string BakedNotes = "QWRkZWQgUk9MRVMgLSBXVUkgLSBjbyBvd25lcg==";
 
         // reads the changelog out of the downloaded update
         static string NotesIn(string code)
