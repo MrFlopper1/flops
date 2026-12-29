@@ -2156,12 +2156,69 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         }
     }
 
+    // the founder's crown, sitting on top of a round picture
+    static class Crown
+    {
+        public static readonly Color Gold = Color.FromArgb(255, 205, 70);
+
+        public static void Draw(Graphics g, RectangleF face)
+        {
+            float d = face.Width, w = d * 0.8f, h = w * 0.62f;
+            GraphicsState state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            using (Pen ring = new Pen(Gold, Math.Max(1.5f, d * 0.055f)))
+                g.DrawEllipse(ring, face);
+
+            g.TranslateTransform(face.X + d * 0.5f, face.Y + d * 0.13f);   // where the crown rests
+            g.RotateTransform(-9);
+            PointF[] shape =
+            {
+                new PointF(-w * 0.40f, 0), new PointF(-w * 0.50f, -h * 0.78f), new PointF(-w * 0.22f, -h * 0.42f),
+                new PointF(0, -h), new PointF(w * 0.22f, -h * 0.42f), new PointF(w * 0.50f, -h * 0.78f), new PointF(w * 0.40f, 0)
+            };
+            using (LinearGradientBrush gold = new LinearGradientBrush(new RectangleF(-w / 2, -h - 1, w, h + 2),
+                       Color.FromArgb(255, 240, 150), Color.FromArgb(230, 145, 20), LinearGradientMode.Vertical))
+                g.FillPolygon(gold, shape);
+            using (Pen edge = new Pen(Color.FromArgb(120, 70, 5), Math.Max(1f, d * 0.022f)))
+            {
+                edge.LineJoin = LineJoin.Round;
+                g.DrawPolygon(edge, shape);
+                g.DrawLine(edge, -w * 0.41f, -h * 0.20f, w * 0.41f, -h * 0.20f);
+            }
+            float ball = w * 0.13f;
+            using (SolidBrush tip = new SolidBrush(Color.FromArgb(255, 232, 130)))
+                for (int i = 1; i <= 5; i += 2)
+                    g.FillEllipse(tip, shape[i].X - ball / 2, shape[i].Y - ball / 2, ball, ball);
+            float gem = w * 0.12f;
+            Color[] gems = { Color.FromArgb(34, 211, 238), Color.FromArgb(236, 72, 153), Color.FromArgb(34, 211, 238) };
+            for (int i = 0; i < 3; i++)
+                using (SolidBrush stone = new SolidBrush(gems[i]))
+                    g.FillEllipse(stone, (i - 1) * w * 0.23f - gem / 2, -h * 0.42f, gem, gem);
+            g.Restore(state);
+        }
+    }
+
+    // the gold frame and tag that mark the founder in the player lists
+    static class FounderFrame
+    {
+        public static void Draw(Graphics g, RectangleF r, float radius, RectangleF tag)
+        {
+            Theme.Stroke(g, r, radius, Crown.Gold);
+            Theme.Stroke(g, RectangleF.Inflate(r, -1, -1), radius - 1, Crown.Gold);
+            Theme.Stroke(g, RectangleF.Inflate(r, -3, -3), radius - 3, Color.FromArgb(90, Crown.Gold));
+            Theme.Fill(g, tag, tag.Height / 2, Crown.Gold);
+            using (Font small = new Font("Segoe UI", tag.Height * 0.62f, FontStyle.Bold, GraphicsUnit.Pixel))
+                Theme.Write(g, "FOUNDER", small, Color.FromArgb(50, 30, 0), tag, StringAlignment.Center);
+        }
+    }
+
     class Shared
     {
         public string Id, Name, Title;
         public Settings Preset;
         public Image Face;
-        public bool Mine, Following, CanDelete;
+        public bool Mine, Following, CanDelete, Owner;
     }
 
     // one published crosshair: the preview (click to use) and who made it (click to see them)
@@ -2197,11 +2254,14 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             g.TranslateTransform(Width / 2, (int)(stage.Y + stage.Height / 2));
             Renderer.Draw(g, Item.Preset, 0);
             g.Restore(state);
+            if (Item.Owner) FounderFrame.Draw(g, r, 12, new RectangleF(Width * 0.07f, Height * 0.085f, Width * 0.36f, Height * 0.12f));
 
             Theme.Write(g, Item.Title, Font, Theme.Text, new RectangleF(8, Height * 0.56f, Width - 16, Height * 0.14f), StringAlignment.Center);
             float d = Height * 0.19f;
-            Cloud.Avatar(g, new RectangleF(10, Height * 0.74f, d, d), Item.Face, Item.Name);
-            Theme.Write(g, Item.Name, Font, Theme.Text, new RectangleF(d + 18, Height * 0.74f, Width - d - 26, d), StringAlignment.Near);
+            RectangleF who = new RectangleF(10, Height * 0.74f, d, d);
+            Cloud.Avatar(g, who, Item.Face, Item.Name);
+            if (Item.Owner) Crown.Draw(g, who);
+            Theme.Write(g, Item.Name, Font, Item.Owner ? Crown.Gold : Theme.Text, new RectangleF(d + 18, Height * 0.74f, Width - d - 26, d), StringAlignment.Near);
         }
     }
 
@@ -2308,7 +2368,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
     {
         Image face;
         string name, counts = "";
-        bool following, mine;
+        bool following, mine, owner;
         readonly Buffered avatar;
         readonly Label title, about, numbers;
         readonly FButton follow;
@@ -2334,8 +2394,14 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             StartPosition = FormStartPosition.CenterParent;
 
             avatar = new Buffered();
-            avatar.SetBounds(112, 18, 96, 96);
-            avatar.Paint += delegate(object o, PaintEventArgs e) { Cloud.Avatar(e.Graphics, new RectangleF(1, 1, avatar.Width - 3, avatar.Height - 3), face, name); };
+            avatar.SetBounds(112, 4, 96, 114);
+            avatar.Paint += delegate(object o, PaintEventArgs e)
+            {
+                float d = avatar.Width * 0.85f;
+                RectangleF spot = new RectangleF((avatar.Width - d) / 2, avatar.Height - d - 3, d, d);
+                Cloud.Avatar(e.Graphics, spot, face, name);
+                if (owner) Crown.Draw(e.Graphics, spot);
+            };
             Controls.Add(avatar);
             title = Line(120, 32, new Font("Segoe UI Semibold", 14f), Theme.Text);
             title.Text = name;
@@ -2386,7 +2452,9 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 if (face != null) face.Dispose();
                 face = Cloud.Picture(f[2]);
                 about.Text = Cloud.FromB64(f[3]);
-                counts = f[4] + " followers  |  " + f[5] + " crosshairs";
+                owner = f.Length > 8 && f[8] == "1";
+                title.ForeColor = owner ? Crown.Gold : Theme.Text;
+                counts = (owner ? "FOUNDER  |  " : "") + f[4] + " followers  |  " + f[5] + " crosshairs";
                 numbers.Text = counts;
                 following = f[6] == "1";
                 mine = f[7] == "1";
@@ -2584,6 +2652,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                         item.Mine = f[5] == "1";
                         item.Following = f[6] == "1";
                         item.CanDelete = f[7] == "1";
+                        item.Owner = f.Length > 8 && f[8] == "1";
                         list.Add(item);
                     }
                     catch (Exception) { }   // skip a damaged one
@@ -2688,6 +2757,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
     {
         public string Who = "", Info = "";
         public Image Face;
+        public bool Owner;
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -2696,8 +2766,11 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             Theme.Fill(g, r, 12, Animator.Mix(Theme.Raised, Theme.Hover, Glow));
             Theme.Stroke(g, r, 12, Animator.Mix(Theme.Line, Theme.Violet, Glow));
             float d = Height - 16;
-            Cloud.Avatar(g, new RectangleF(10, 7, d, d), Face, Who);
-            Theme.Write(g, Who, Font, Theme.Text, new RectangleF(d + 22, 6, Width - d - 30, Height * 0.45f), StringAlignment.Near);
+            RectangleF spot = Owner ? new RectangleF(13, 14, d - 6, d - 6) : new RectangleF(10, 7, d, d);
+            Cloud.Avatar(g, spot, Face, Who);
+            if (Owner) Crown.Draw(g, spot);
+            Theme.Write(g, Who, Font, Owner ? Crown.Gold : Theme.Text, new RectangleF(d + 22, 6, Width - d - 30, Height * 0.45f), StringAlignment.Near);
+            if (Owner) FounderFrame.Draw(g, r, 12, new RectangleF(Width - 92, (Height - 20) / 2f, 78, 20));
             Theme.Write(g, Info, Font, Theme.Muted, new RectangleF(d + 22, Height * 0.48f, Width - d - 30, Height * 0.4f), StringAlignment.Near);
         }
     }
@@ -2825,6 +2898,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 catch (FormatException) { rows[i].Visible = false; continue; }
                 rows[i].Face = Cloud.Picture(f[1]);
                 bool me = f[5] == "1";
+                rows[i].Owner = f.Length > 6 && f[6] == "1";
                 rows[i].Info = f[2] + " followers  |  " + f[3] + " crosshairs" + (me ? "  |  this is you" : "");
                 following[i] = f[4] == "1";
                 follows[i].Text = following[i] ? "Unfollow" : "Follow";
@@ -3454,7 +3528,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         readonly TextBox about;
         readonly string name;
         Image face;
-        public bool LogOut;
+        public bool LogOut, Founder;
 
         public static Image LoadFace(string path)
         {
@@ -3488,7 +3562,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             StartPosition = FormStartPosition.CenterParent;
 
             avatar = new Buffered();
-            avatar.SetBounds(112, 18, 96, 96);
+            avatar.SetBounds(112, 4, 96, 114);
             avatar.Paint += PaintAvatar;
             Controls.Add(avatar);
 
@@ -3558,7 +3632,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            RectangleF spot = new RectangleF(3, 3, avatar.Width - 7, avatar.Height - 7);
+            float size = avatar.Width * 0.85f;
+            RectangleF spot = new RectangleF((avatar.Width - size) / 2, avatar.Height - size - 3, size, size);
             using (GraphicsPath circle = new GraphicsPath())
             {
                 circle.AddEllipse(spot);
@@ -3577,6 +3652,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 }
                 using (Pen ring = new Pen(Theme.Violet, 3)) g.DrawPath(ring, circle);
             }
+            if (Founder) Crown.Draw(g, spot);
         }
 
         void PickPicture()
@@ -3630,6 +3706,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
     class AccountButton : FButton
     {
         public Image Face;
+        public bool Founder;
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -3646,7 +3723,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             Theme.Fill(g, r, 10, Animator.Mix(Theme.Raised, Theme.Hover, Glow));
             Theme.Stroke(g, r, 10, Theme.Line);
             float d = Height - 12;
-            RectangleF spot = new RectangleF(7, 6, d, d);
+            RectangleF spot = Founder ? new RectangleF(9, 12, d - 4, d - 4) : new RectangleF(7, 6, d, d);
             if (Face != null)
             {
                 using (GraphicsPath circle = new GraphicsPath())
@@ -3663,10 +3740,11 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 Theme.Gradient(g, spot, d / 2);
                 Theme.Write(g, Text.Substring(0, Math.Min(1, Text.Length)).ToUpper(), Font, Color.White, spot, StringAlignment.Center);
             }
+            if (Founder) Crown.Draw(g, spot);
             float x = d + 16;
             Theme.Write(g, Text, Font, Theme.Text, new RectangleF(x, Height * 0.08f, Width - x - 4, Height * 0.46f), StringAlignment.Near);
             using (Font tiny = new Font("Segoe UI", 7.5f))
-                Theme.Write(g, "Signed in", tiny, Theme.Muted, new RectangleF(x, Height * 0.52f, Width - x - 4, Height * 0.38f), StringAlignment.Near);
+                Theme.Write(g, Founder ? "FOUNDER" : "Signed in", tiny, Founder ? Crown.Gold : Theme.Muted, new RectangleF(x, Height * 0.52f, Width - x - 4, Height * 0.38f), StringAlignment.Near);
         }
     }
 
@@ -3811,6 +3889,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         int target, hold;
         bool working, finished;
         public string Problem = "";
+        public bool AutoStart;
 
         public UpdateDialog(string notes, Action<Action<int, string>> installer)
         {
@@ -3873,6 +3952,12 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
 
             timer.Interval = 30;
             timer.Tick += delegate { Step(); };
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (AutoStart) Begin();
         }
 
         Label Line(int y, int height, string text)
@@ -4402,6 +4487,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             string since = File.GetCreationTime(AccountFile).ToString("MMM yyyy");
             using (ProfileDialog dialog = new ProfileDialog(account.Name, since, saved, PictureFile, AboutFile))
             {
+                dialog.Founder = File.Exists(TokenFile);   // the admin PC is the founder's
                 dialog.ShowDialog(this);
                 if (dialog.LogOut)
                 {
@@ -4417,6 +4503,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             if (accountButton.Face != null) { accountButton.Face.Dispose(); accountButton.Face = null; }
             if (signedIn) accountButton.Face = ProfileDialog.LoadFace(PictureFile);
             accountButton.Selected = signedIn;
+            accountButton.Founder = signedIn && File.Exists(TokenFile);
             accountButton.Text = signedIn ? account.Name : account != null ? "Log in" : "Create account";
             accountButton.Invalidate();
         }
@@ -5389,10 +5476,10 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         }
 
         // Filled in by the admin panel when it pushes, so friends' copies always know where to look.
-        const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
+        public const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
 
         // what's new, typed in the admin panel (base64); filled in when pushing
-        const string BakedNotes = "IyMjIE5ldyBGZWF0dXJlOiBGb2xsb3cgVGFiCgotIEFkZGVkIGEgbmV3ICoqRm9sbG93KiogdGFiLgotIEZvbGxvdyB5b3VyIGZhdm9yaXRlIENyb3NzaGFpciBDcmVhdG9ycyBhbmQga2VlcCB0cmFjayBvZiB0aGVpciBjb250ZW50LgotIEdldCBub3RpZmllZCB3aGVuIGNyZWF0b3JzIHlvdSBmb2xsb3cgdXBsb2FkIG5ldyBjcm9zc2hhaXJzLgotIFZpZXcgYWxsIHlvdXIgZm9sbG93ZWQgY3JlYXRvcnMgaW4gb25lIGNvbnZlbmllbnQgcGxhY2UuCi0gRGlzY292ZXIgbmV3IGNyZWF0b3JzIGFuZCBleHBsb3JlIHRoZWlyIGNyb3NzaGFpciBjb2xsZWN0aW9ucy4KLSBFYXNpbHkgZm9sbG93IGFuZCB1bmZvbGxvdyBjcmVhdG9ycyBhdCBhbnkgdGltZS4=";
+        const string BakedNotes = "QWRkIEZvdW5kZXIgYWRtaW4gc3R1ZmY=";
 
         // reads the changelog out of the downloaded update
         static string NotesIn(string code)
@@ -5422,6 +5509,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         }
 
         // asked = the person clicked the button, so always tell them the result
+        readonly DateTime opened = DateTime.UtcNow;
+
         void CheckForUpdates(bool asked)
         {
             // the admin PC publishes updates, so never let an older online copy replace its file
@@ -5621,16 +5710,16 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
 
                 File.WriteAllText(Path.Combine(folder, "update.txt"), link);
                 UploadIcon(folder, "https://api.github.com/repos/" + owner + "/" + repo + "/contents/Flops.ico", branch, token);
-                WriteInstaller(folder, link);
-                MessageBox.Show(this, "Pushed. Friends' apps will ask to update within about 10 minutes.\n\n" +
-                    "For anyone who doesn't have Flops yet, or whose copy never updates: send them \"Install Flops.bat\" " +
-                    "from your Flops folder. They only need it one time.\n\nFlops will now restart with the new version.", "Flops");
                 string exe = Application.ExecutablePath, old = exe + ".old";
                 if (File.Exists(old)) File.Delete(old);
                 File.Move(exe, old);
                 try { File.Move(built, exe); }
                 catch (Exception) { File.Move(old, exe); throw; }
                 File.Copy(source, Path.Combine(folder, "Flops.cs"), true);
+                File.Copy(exe, Path.Combine(folder, "FlopsSetup.exe"), true);
+                MessageBox.Show(this, "Pushed. Friends get it when they open Flops, or within about 5 minutes if it's already open.\n\n" +
+                    "To give someone Flops, send them \"FlopsSetup.exe\" from your Flops folder. They only need it one time.\n\n" +
+                    "Flops will now restart with the new version.", "Flops");
                 Program.Restart = true;
                 Close();
             }
@@ -5661,40 +5750,6 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             catch (Exception) { }
         }
 
-        // One small file for friends: downloads the newest Flops, builds it and makes a desktop shortcut.
-        // It never needs to change, because it always fetches whatever was pushed last.
-        static void WriteInstaller(string folder, string link)
-        {
-            string icon = link.Substring(0, link.Length - "Flops.cs".Length) + "Flops.ico";
-            string[] lines = {
-                @"@echo off",
-                @"title Installing Flops",
-                @"set ""APP=%LOCALAPPDATA%\FlopsApp""",
-                @"if not exist ""%APP%"" mkdir ""%APP%""",
-                @"cd /d ""%APP%"" || goto failed",
-                @"taskkill /f /im Flops.exe >nul 2>&1",
-                @"echo Downloading Flops...",
-                @"powershell -NoProfile -Command ""$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=3072; $w=New-Object Net.WebClient; $w.DownloadFile('" + link + @"','Flops.cs'); try { $w.DownloadFile('" + icon + @"','Flops.ico') } catch {}""",
-                @"if errorlevel 1 goto failed",
-                @">update.txt echo " + link,
-                @"set ""CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe""",
-                @"if not exist ""%CSC%"" set ""CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe""",
-                @"set ICON=",
-                @"if exist Flops.ico set ICON=/win32icon:Flops.ico",
-                @"""%CSC%"" /nologo /target:winexe %ICON% /out:Flops.exe /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Xml.dll Flops.cs",
-                @"if errorlevel 1 goto failed",
-                @"powershell -NoProfile -Command ""$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Flops.lnk'); $s.TargetPath=$env:APP+'\Flops.exe'; $s.WorkingDirectory=$env:APP; $s.Save()""",
-                @"start """" ""%APP%\Flops.exe""",
-                @"exit /b 0",
-                @":failed",
-                @"echo.",
-                @"echo Install failed. Send a screenshot of this window to whoever gave you Flops.",
-                @"pause",
-                @"exit /b 1"
-            };
-            File.WriteAllText(Path.Combine(folder, "Install Flops.bat"), string.Join("\r\n", lines) + "\r\n", System.Text.Encoding.ASCII);
-        }
-
         void InstallUpdate(byte[] latest)
         {
             if (updating) return;
@@ -5703,6 +5758,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             string text = System.Text.Encoding.UTF8.GetString(latest);
             using (UpdateDialog window = new UpdateDialog(NotesIn(text), delegate(Action<int, string> report) { InstallFiles(latest, report); }))
             {
+                // found while opening: just do it, like a game launcher. Later on, ask first.
+                window.AutoStart = (DateTime.UtcNow - opened).TotalSeconds < 60;
                 DialogResult result = window.ShowDialog(this);
                 if (result == DialogResult.OK) { Program.Restart = true; Close(); }
                 else if (result == DialogResult.Abort)
@@ -5726,6 +5783,17 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             {
                 report(15, "Saving the new files...");
                 File.WriteAllBytes(source, latest);
+                if (!File.Exists(Path.Combine(folder, "Flops.ico")) && BakedLink.EndsWith("Flops.cs"))
+                {
+                    // a copy installed from FlopsSetup.exe has no icon file yet
+                    try
+                    {
+                        ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+                        using (WebClient web = new WebClient())
+                            web.DownloadFile(BakedLink.Substring(0, BakedLink.Length - "Flops.cs".Length) + "Flops.ico", Path.Combine(folder, "Flops.ico"));
+                    }
+                    catch (WebException) { }
+                }
                 report(85, "Building the new version...");
                 Compile(folder, source, built);
 
@@ -5772,9 +5840,50 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
 
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
+        // FlopsSetup.exe (or any copy of a pushed Flops.exe) moves itself into its own folder,
+        // makes shortcuts and opens from there, so updates always have a home.
+        static bool Installed()
+        {
+            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Flops");
+            if (MainForm.BakedLink.Length == 0 || File.Exists(Path.Combine(data, "admin.dat"))) return false;
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlopsApp");
+            string home = Path.Combine(folder, "Flops.exe");
+            if (string.Equals(Path.GetFullPath(Application.ExecutablePath), Path.GetFullPath(home), StringComparison.OrdinalIgnoreCase))
+                return false;
+            try
+            {
+                Directory.CreateDirectory(folder);
+                if (!File.Exists(home)) File.Copy(Application.ExecutablePath, home);   // never replace a newer one
+                Shortcut(Environment.SpecialFolder.DesktopDirectory, home, folder);
+                Shortcut(Environment.SpecialFolder.Programs, home, folder);
+                ProcessStartInfo start = new ProcessStartInfo(home);
+                start.WorkingDirectory = folder;
+                Process.Start(start);
+                return true;
+            }
+            catch (Exception) { return false; }   // if it can't install, just run from here
+        }
+
+        static void Shortcut(Environment.SpecialFolder place, string target, string folder)
+        {
+            try
+            {
+                Type type = Type.GetTypeFromProgID("WScript.Shell");
+                object shell = Activator.CreateInstance(type);
+                object link = type.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell,
+                    new object[] { Path.Combine(Environment.GetFolderPath(place), "Flops.lnk") });
+                Type kind = link.GetType();
+                kind.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { target });
+                kind.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { folder });
+                kind.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
+            }
+            catch (Exception) { }
+        }
+
         [STAThread]
         static void Main()
         {
+            if (Installed()) return;
             bool first;
             using (Mutex m = new Mutex(true, "FlopsSingleInstance", out first))
             {
