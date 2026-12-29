@@ -2203,20 +2203,86 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
     static class FounderFrame
     {
         public static readonly Color RoleColor = Color.FromArgb(34, 211, 238);
+        static readonly Color Purple = Color.FromArgb(147, 51, 234);
 
-        public static void Draw(Graphics g, RectangleF r, float radius, RectangleF tag)
+        public static void Draw(Graphics g, RectangleF r, float radius, RectangleF tag, Color fill, Color ink)
         {
             Theme.Stroke(g, r, radius, Crown.Gold);
             Theme.Stroke(g, RectangleF.Inflate(r, -1, -1), radius - 1, Crown.Gold);
             Theme.Stroke(g, RectangleF.Inflate(r, -3, -3), radius - 3, Color.FromArgb(90, Crown.Gold));
-            Tag(g, tag, "FOUNDER", Crown.Gold);
+            Pill(g, tag, "FOUNDER", fill, ink);
         }
 
-        public static void Tag(Graphics g, RectangleF tag, string text, Color fill)
+        // a role tag: purple for Co Owner, blue for any other role
+        public static void Tag(Graphics g, RectangleF tag, string role)
+        {
+            if (Banner.Kind(false, role) != 2) { Pill(g, tag, role, RoleColor, Color.FromArgb(14, 20, 30)); return; }
+            Theme.Fill(g, RectangleF.Inflate(tag, 1.5f, 1.5f), (tag.Height + 3) / 2, Color.FromArgb(235, 225, 255));
+            Pill(g, tag, role, Purple, Color.White);
+        }
+
+        static void Pill(Graphics g, RectangleF tag, string text, Color fill, Color ink)
         {
             Theme.Fill(g, tag, tag.Height / 2, fill);
             using (Font small = new Font("Segoe UI", tag.Height * 0.6f, FontStyle.Bold, GraphicsUnit.Pixel))
-                Theme.Write(g, text.ToUpper(), small, Color.FromArgb(14, 20, 30), tag, StringAlignment.Center);
+                Theme.Write(g, text.ToUpper(), small, ink, tag, StringAlignment.Center);
+        }
+    }
+
+    // white gold for the founder, purple for Co Owners
+    static class Banner
+    {
+        public static int Kind(bool owner, string role)
+        {
+            if (owner) return 1;
+            return role.Replace(" ", "").Replace("-", "").ToLower() == "coowner" ? 2 : 0;
+        }
+
+        public static Color Ink(int kind) { return kind == 1 ? Color.FromArgb(66, 44, 6) : Color.White; }
+        public static Color SoftInk(int kind) { return kind == 1 ? Color.FromArgb(125, 90, 25) : Color.FromArgb(232, 218, 255); }
+
+        public static void Draw(Graphics g, RectangleF r, float radius, int kind)
+        {
+            GraphicsState state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath shape = Theme.Round(r, radius))
+            using (LinearGradientBrush fill = new LinearGradientBrush(RectangleF.Inflate(r, 1, 1), Color.White, Color.Black, 12f))
+            {
+                ColorBlend blend = new ColorBlend();
+                blend.Positions = new float[] { 0f, 0.35f, 0.7f, 1f };
+                blend.Colors = kind == 1
+                    ? new Color[] { Color.FromArgb(255, 253, 244), Color.FromArgb(246, 222, 150), Color.FromArgb(255, 247, 222), Color.FromArgb(218, 176, 82) }
+                    : new Color[] { Color.FromArgb(66, 20, 120), Color.FromArgb(126, 58, 206), Color.FromArgb(94, 33, 165), Color.FromArgb(170, 92, 240) };
+                fill.InterpolationColors = blend;
+                g.FillPath(fill, shape);
+                g.SetClip(shape, CombineMode.Intersect);
+
+                // slanted streaks of light
+                float h = r.Height, w = r.Width;
+                using (SolidBrush shine = new SolidBrush(Color.FromArgb(kind == 1 ? 110 : 38, Color.White)))
+                {
+                    float[] at = { 0.30f, 0.40f, 0.78f };
+                    float[] wide = { 0.055f, 0.02f, 0.035f };
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float x = r.X + w * at[i], t = w * wide[i];
+                        g.FillPolygon(shine, new PointF[] { new PointF(x + h * 0.6f, r.Y), new PointF(x + h * 0.6f + t, r.Y),
+                            new PointF(x + t, r.Bottom), new PointF(x, r.Bottom) });
+                    }
+                }
+                // a few sparkles
+                using (SolidBrush star = new SolidBrush(kind == 1 ? Color.White : Color.FromArgb(225, 210, 255)))
+                {
+                    float[] xs = { 0.56f, 0.66f, 0.91f }, ys = { 0.28f, 0.72f, 0.30f }, size = { 0.13f, 0.08f, 0.10f };
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float x = r.X + w * xs[i], y = r.Y + h * ys[i], s = h * size[i], n = s * 0.22f;
+                        g.FillPolygon(star, new PointF[] { new PointF(x, y - s), new PointF(x + n, y - n), new PointF(x + s, y), new PointF(x + n, y + n),
+                            new PointF(x, y + s), new PointF(x - n, y + n), new PointF(x - s, y), new PointF(x - n, y - n) });
+                    }
+                }
+            }
+            g.Restore(state);
         }
     }
 
@@ -2261,15 +2327,17 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             g.TranslateTransform(Width / 2, (int)(stage.Y + stage.Height / 2));
             Renderer.Draw(g, Item.Preset, 0);
             g.Restore(state);
-            if (Item.Owner) FounderFrame.Draw(g, r, 12, new RectangleF(Width * 0.07f, Height * 0.085f, Width * 0.36f, Height * 0.12f));
-            else if (Item.Role.Length > 0) FounderFrame.Tag(g, new RectangleF(Width * 0.07f, Height * 0.085f, Width * 0.56f, Height * 0.12f), Item.Role, FounderFrame.RoleColor);
+            if (Item.Owner) FounderFrame.Draw(g, r, 12, new RectangleF(Width * 0.07f, Height * 0.085f, Width * 0.36f, Height * 0.12f), Crown.Gold, Color.FromArgb(50, 30, 0));
+            else if (Item.Role.Length > 0) FounderFrame.Tag(g, new RectangleF(Width * 0.07f, Height * 0.085f, Width * 0.56f, Height * 0.12f), Item.Role);
 
             Theme.Write(g, Item.Title, Font, Theme.Text, new RectangleF(8, Height * 0.56f, Width - 16, Height * 0.14f), StringAlignment.Center);
             float d = Height * 0.19f;
             RectangleF who = new RectangleF(10, Height * 0.74f, d, d);
+            int rank = Banner.Kind(Item.Owner, Item.Role);
+            if (rank > 0) Banner.Draw(g, new RectangleF(6, Height * 0.715f, Width - 12, Height * 0.245f), 8, rank);
             Cloud.Avatar(g, who, Item.Face, Item.Name);
             if (Item.Owner) Crown.Draw(g, who);
-            Theme.Write(g, Item.Name, Font, Item.Owner ? Crown.Gold : Theme.Text, new RectangleF(d + 18, Height * 0.74f, Width - d - 26, d), StringAlignment.Near);
+            Theme.Write(g, Item.Name, Font, rank > 0 ? Banner.Ink(rank) : Theme.Text, new RectangleF(d + 18, Height * 0.74f, Width - d - 26, d), StringAlignment.Near);
         }
     }
 
@@ -2377,6 +2445,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         Image face;
         string name, counts = "";
         bool following, mine, owner;
+        int rank;
         readonly Buffered avatar;
         readonly Label title, about, numbers;
         readonly FButton follow;
@@ -2403,6 +2472,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
 
             avatar = new Buffered();
             avatar.SetBounds(112, 4, 96, 114);
+            avatar.BackColor = Color.Transparent;     // the banner shows through
             avatar.Paint += delegate(object o, PaintEventArgs e)
             {
                 float d = avatar.Width * 0.85f;
@@ -2444,6 +2514,12 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             return l;
         }
 
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            base.OnPaintBackground(e);
+            if (rank > 0) Banner.Draw(e.Graphics, new RectangleF(8, 8, ClientSize.Width - 16, avatar.Top + avatar.Height * 0.7f - 8), 12, rank);
+        }
+
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
@@ -2461,7 +2537,9 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 face = Cloud.Picture(f[2]);
                 about.Text = Cloud.FromB64(f[3]);
                 owner = f.Length > 8 && f[8] == "1";
-                title.ForeColor = owner ? Crown.Gold : Theme.Text;
+                rank = Banner.Kind(owner, f.Length > 9 ? Cloud.FromB64(f[9]) : "");
+                title.ForeColor = owner ? Crown.Gold : rank == 2 ? Color.FromArgb(192, 132, 252) : Theme.Text;
+                Invalidate(true);
                 string role = f.Length > 9 ? Cloud.FromB64(f[9]) : "";
                 counts = (owner ? "FOUNDER  |  " : role.Length > 0 ? role.ToUpper() + "  |  " : "") + f[4] + " followers  |  " + f[5] + " crosshairs";
                 numbers.Text = counts;
@@ -2796,14 +2874,20 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             RectangleF r = new RectangleF(1, 1, Width - 3, Height - 3);
             Theme.Fill(g, r, 12, Animator.Mix(Theme.Raised, Theme.Hover, Glow));
             Theme.Stroke(g, r, 12, Animator.Mix(Theme.Line, Theme.Violet, Glow));
+            int rank = Banner.Kind(Owner, Role);
+            if (rank > 0)
+            {
+                Banner.Draw(g, r, 12, rank);
+                Theme.Fill(g, r, 12, Color.FromArgb((int)(30 * Glow), Color.White));
+            }
             float d = Height - 16;
             RectangleF spot = Owner ? new RectangleF(13, 14, d - 6, d - 6) : new RectangleF(10, 7, d, d);
             Cloud.Avatar(g, spot, Face, Who);
             if (Owner) Crown.Draw(g, spot);
-            Theme.Write(g, Who, Font, Owner ? Crown.Gold : Theme.Text, new RectangleF(d + 22, 6, Width - d - 30, Height * 0.45f), StringAlignment.Near);
-            if (Owner) FounderFrame.Draw(g, r, 12, new RectangleF(Width - 92, (Height - 20) / 2f, 78, 20));
-            else if (Role.Length > 0) FounderFrame.Tag(g, new RectangleF(Width - Width * 0.28f, Height * 0.33f, Width * 0.25f, Height * 0.34f), Role, FounderFrame.RoleColor);
-            Theme.Write(g, Info, Font, Theme.Muted, new RectangleF(d + 22, Height * 0.48f, Width - d - 30, Height * 0.4f), StringAlignment.Near);
+            Theme.Write(g, Who, Font, rank > 0 ? Banner.Ink(rank) : Theme.Text, new RectangleF(d + 22, 6, Width - d - 30, Height * 0.45f), StringAlignment.Near);
+            if (Owner) FounderFrame.Draw(g, r, 12, new RectangleF(Width - 92, (Height - 20) / 2f, 78, 20), Color.FromArgb(56, 39, 8), Color.FromArgb(255, 226, 140));
+            else if (Role.Length > 0) FounderFrame.Tag(g, new RectangleF(Width - Width * 0.28f, Height * 0.33f, Width * 0.25f, Height * 0.34f), Role);
+            Theme.Write(g, Info, Font, rank > 0 ? Banner.SoftInk(rank) : Theme.Muted, new RectangleF(d + 22, Height * 0.48f, Width - d - 30, Height * 0.4f), StringAlignment.Near);
         }
     }
 
@@ -3755,6 +3839,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
 
             avatar = new Buffered();
             avatar.SetBounds(112, 4, 96, 114);
+            avatar.BackColor = Color.Transparent;     // the founder banner shows through
             avatar.Paint += PaintAvatar;
             Controls.Add(avatar);
 
@@ -3817,6 +3902,12 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
             b.SetBounds(x, y, w, 34);
             Controls.Add(b);
             return b;
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            base.OnPaintBackground(e);
+            if (Founder) Banner.Draw(e.Graphics, new RectangleF(8, 8, ClientSize.Width - 16, avatar.Top + avatar.Height * 0.7f - 8), 12, 1);
         }
 
         void PaintAvatar(object sender, PaintEventArgs e)
@@ -5679,7 +5770,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         public const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
 
         // what's new, typed in the admin panel (base64); filled in when pushing
-        const string BakedNotes = "QWRkZWQgUk9MRVMgLSBXVUkgLSBjbyBvd25lcg==";
+        const string BakedNotes = "QWRkIGJhbm5lcnMhIEFuZCB1cGRhdGVkIHJvbGVz";
 
         // reads the changelog out of the downloaded update
         static string NotesIn(string code)
