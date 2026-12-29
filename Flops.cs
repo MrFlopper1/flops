@@ -447,6 +447,7 @@ namespace Flops
                 Theme.Fill(g, r, 10, Animator.Mix(Theme.Raised, Theme.Hover, Glow));
                 Theme.Stroke(g, r, 10, Animator.Mix(Theme.Line, Theme.Violet, Glow));
             }
+            if (Hot) Fx.Shine(g, r, 10, Glow);
             Theme.Write(g, Text, Font, Color.White, r, StringAlignment.Center);
         }
     }
@@ -643,6 +644,7 @@ namespace Flops
                 Animator.Mix(Theme.Raised, Theme.Hover, Glow), Color.FromArgb(14, 16, 24), 90f))
                 g.FillPath(face, shape);
             Theme.Stroke(g, r, 12, live ? Theme.Violet : Animator.Mix(Theme.Line, Theme.Cyan, Glow));
+            if (Hot) Fx.Shine(g, r, 12, Glow);
             RectangleF stage = new RectangleF(r.X + 7, r.Y + 7, r.Width - 14, r.Height * 0.55f);
             Theme.Fill(g, stage, 8, Color.FromArgb(10, 11, 17));
 
@@ -3239,7 +3241,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         {
             base.OnPaint(e);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Theme.Stroke(e.Graphics, new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Math.Max(10, Width / 45), Theme.Line);
+            Fx.Edge(e.Graphics, new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Math.Max(10, Width / 45));
         }
     }
 
@@ -3376,6 +3378,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                     }
                 }
             }
+            if (Hot) Fx.Shine(g, r, 12, Glow);
             Theme.Write(g, Text, Font, ink, new RectangleF(x + 32 * u, 0, Width - x - 32 * u, Height), StringAlignment.Near);
         }
     }
@@ -4303,6 +4306,215 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         }
     }
 
+    // shared eye candy
+    static class Fx
+    {
+        // a streak of light that crosses once as t goes from 0 to 1
+        public static void Shine(Graphics g, RectangleF r, float radius, float t)
+        {
+            if (t <= 0.02f || t >= 0.98f) return;
+            GraphicsState state = g.Save();
+            using (GraphicsPath shape = Theme.Round(r, radius))
+                g.SetClip(shape, CombineMode.Intersect);
+            float x = r.X - r.Height + (r.Width + r.Height * 2) * t, wide = Math.Max(10, r.Height * 0.55f);
+            using (SolidBrush light = new SolidBrush(Color.FromArgb(48, Color.White)))
+                g.FillPolygon(light, new PointF[] { new PointF(x, r.Y), new PointF(x + wide, r.Y),
+                    new PointF(x + wide - r.Height * 0.6f, r.Bottom), new PointF(x - r.Height * 0.6f, r.Bottom) });
+            g.Restore(state);
+        }
+
+        // a panel border that glows at two opposite corners
+        public static void Edge(Graphics g, RectangleF r, float radius)
+        {
+            Theme.Stroke(g, r, radius, Theme.Line);
+            using (LinearGradientBrush fade = new LinearGradientBrush(RectangleF.Inflate(r, 1, 1), Color.Black, Color.White, 35f))
+            {
+                ColorBlend blend = new ColorBlend();
+                blend.Positions = new float[] { 0f, 0.28f, 0.72f, 1f };
+                blend.Colors = new Color[] { Color.FromArgb(230, Theme.Violet), Color.FromArgb(0, Theme.Violet),
+                    Color.FromArgb(0, Theme.Cyan), Color.FromArgb(230, Theme.Cyan) };
+                fade.InterpolationColors = blend;
+                using (Pen pen = new Pen(fade, 1.6f))
+                using (GraphicsPath path = Theme.Round(r, radius))
+                    g.DrawPath(pen, path);
+            }
+        }
+
+        // a soft round light
+        public static void Glow(Graphics g, float x, float y, float radius, Color c, int alpha)
+        {
+            if (radius < 1 || alpha < 1) return;
+            using (GraphicsPath circle = new GraphicsPath())
+            {
+                circle.AddEllipse(x - radius, y - radius, radius * 2, radius * 2);
+                using (PathGradientBrush light = new PathGradientBrush(circle))
+                {
+                    light.CenterColor = Color.FromArgb(Math.Min(255, alpha), c);
+                    light.SurroundColors = new Color[] { Color.FromArgb(0, c) };
+                    g.FillPath(light, circle);
+                }
+            }
+        }
+    }
+
+    // The opening animation: a crosshair locks on, the logo lands, the name drops in
+    class Intro : Form
+    {
+        const float Length = 2.7f;     // seconds
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        readonly Stopwatch clock = new Stopwatch();
+        readonly float[,] dust = new float[46, 4];     // x, y, speed, size
+        readonly Font letters = new Font("Segoe UI", 58f, FontStyle.Bold, GraphicsUnit.Pixel);
+        readonly Font tag = new Font("Segoe UI Semibold", 13f, FontStyle.Regular, GraphicsUnit.Pixel);
+
+        public Intro()
+        {
+            SuspendLayout();
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(560, 320);
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            ShowInTaskbar = false;
+            TopMost = true;
+            KeyPreview = true;
+            DoubleBuffered = true;
+            BackColor = Color.FromArgb(9, 10, 15);
+            Text = "Flops";
+            Opacity = 0;
+            ResumeLayout(false);
+
+            Random random = new Random();
+            for (int i = 0; i < dust.GetLength(0); i++)
+            {
+                dust[i, 0] = random.Next(560);
+                dust[i, 1] = random.Next(320);
+                dust[i, 2] = 12 + random.Next(46);
+                dust[i, 3] = 1 + (float)random.NextDouble() * 2.2f;
+            }
+            timer.Interval = 15;
+            timer.Tick += delegate
+            {
+                float t = (float)clock.Elapsed.TotalSeconds;
+                if (t >= Length) { timer.Stop(); Close(); return; }
+                Opacity = Math.Max(0, Math.Min(1, Math.Min(t / 0.2f, (Length - t) / 0.3f)));
+                Invalidate();
+            };
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            using (GraphicsPath shape = Theme.Round(new RectangleF(0, 0, Width, Height), Width / 26f))
+                Region = new Region(shape);
+            clock.Start();
+            timer.Start();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e) { Close(); }   // click to skip
+        protected override void OnKeyDown(KeyEventArgs e) { Close(); }
+
+        // 0 before "from", 1 after "to"
+        static float Part(float t, float from, float to) { return Math.Max(0, Math.Min(1, (t - from) / (to - from))); }
+        static float Ease(float k) { return 1 - (1 - k) * (1 - k) * (1 - k); }
+        static float Bounce(float k) { float a = k - 1; return 1 + a * a * (2.7f * a + 1.7f); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            float t = (float)clock.Elapsed.TotalSeconds;
+            g.ScaleTransform(ClientSize.Width / 560f, ClientSize.Height / 320f);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            const float cx = 280, cy = 112;
+
+            using (LinearGradientBrush back = new LinearGradientBrush(new RectangleF(0, -1, 560, 322),
+                       Color.FromArgb(8, 9, 14), Color.FromArgb(24, 17, 48), 90f))
+                g.FillRectangle(back, 0, 0, 560, 320);
+            Fx.Glow(g, 70 + 40 * (float)Math.Sin(t * 1.4), 290, 240, Theme.Violet, 90);
+            Fx.Glow(g, 500 - 40 * (float)Math.Sin(t * 1.2), 30, 230, Theme.Cyan, 75);
+
+            for (int i = 0; i < dust.GetLength(0); i++)
+            {
+                float y = (dust[i, 1] - dust[i, 2] * t + 640) % 320;
+                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(30 + dust[i, 3] * 30), i % 2 == 0 ? Theme.Violet : Theme.Cyan)))
+                    g.FillEllipse(b, dust[i, 0], y, dust[i, 3], dust[i, 3]);
+            }
+
+            // the crosshair flies in and locks on
+            float lockOn = Ease(Part(t, 0.05f, 0.65f)), gone = Part(t, 0.65f, 0.85f);
+            if (gone < 1)
+            {
+                int alpha = (int)(255 * lockOn * (1 - gone));
+                float far = 14 + (1 - lockOn) * 300;
+                using (Pen line = new Pen(Color.FromArgb(alpha, Color.White), 4))
+                {
+                    line.StartCap = line.EndCap = LineCap.Round;
+                    g.DrawLine(line, cx - far - 34, cy, cx - far, cy);
+                    g.DrawLine(line, cx + far, cy, cx + far + 34, cy);
+                    g.DrawLine(line, cx, cy - far - 34, cx, cy - far);
+                    g.DrawLine(line, cx, cy + far, cx, cy + far + 34);
+                }
+                float ring = 66 + (1 - lockOn) * 190;
+                using (Pen arc = new Pen(Color.FromArgb(alpha, Theme.Cyan), 3))
+                    for (int i = 0; i < 4; i++)
+                        g.DrawArc(arc, cx - ring, cy - ring, ring * 2, ring * 2, i * 90 + 20 + (1 - lockOn) * 200, 50);
+            }
+
+            // flash and shockwave as it locks, then the logo lands
+            float hit = Part(t, 0.65f, 1.35f);
+            if (hit > 0 && hit < 1)
+            {
+                Fx.Glow(g, cx, cy, 90 + 130 * hit, Color.White, (int)(190 * (1 - hit) * (1 - hit)));
+                float ring = 40 + 250 * Ease(hit);
+                using (Pen wave = new Pen(Color.FromArgb((int)(170 * (1 - hit)), Theme.Violet), 1 + 6 * (1 - hit)))
+                    g.DrawEllipse(wave, cx - ring, cy - ring, ring * 2, ring * 2);
+            }
+            float land = Part(t, 0.65f, 1.15f);
+            if (land > 0)
+            {
+                float size = 104 * Math.Max(0.02f, Bounce(land));
+                Fx.Glow(g, cx, cy, 108 + 6 * (float)Math.Sin(t * 5), Theme.Violet, (int)(130 * land));
+                Theme.DrawLogo(g, cx - size / 2, cy - size / 2, size);
+            }
+
+            // the name, one letter at a time
+            const string name = "FLOPS";
+            using (StringFormat tight = (StringFormat)StringFormat.GenericTypographic.Clone())
+            {
+                float[] wide = new float[name.Length];
+                float total = 0, gap = 8;
+                for (int i = 0; i < name.Length; i++)
+                {
+                    wide[i] = g.MeasureString(name.Substring(i, 1), letters, 200, tight).Width;
+                    total += wide[i] + (i > 0 ? gap : 0);
+                }
+                float x = cx - total / 2;
+                for (int i = 0; i < name.Length; i++)
+                {
+                    float k = Part(t, 1.0f + i * 0.09f, 1.4f + i * 0.09f);
+                    if (k > 0)
+                        using (SolidBrush ink = new SolidBrush(Color.FromArgb((int)(255 * Math.Min(1, k * 2)), Color.White)))
+                            g.DrawString(name.Substring(i, 1), letters, ink, x, 188 - (1 - Bounce(k)) * 40, tight);
+                    x += wide[i] + gap;
+                }
+            }
+            float show = Part(t, 1.55f, 1.9f);
+            if (show > 0)
+                Theme.Write(g, "L O C K   I N", tag, Color.FromArgb((int)(255 * show), Theme.Cyan), new RectangleF(0, 258, 560, 22), StringAlignment.Center);
+
+            float done = Ease(Part(t, 0.2f, Length - 0.35f));
+            Theme.Fill(g, new RectangleF(180, 296, 200, 5), 2.5f, Color.FromArgb(46, 46, 70));
+            if (done * 200 >= 5) Theme.Gradient(g, new RectangleF(180, 296, done * 200, 5), 2.5f);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { timer.Dispose(); letters.Dispose(); tag.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+
     class AdminDialog : Form
     {
         readonly string tokenFile;
@@ -4475,6 +4687,8 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         int backIndex, effect, rainAmount = 90;   // effect: 0 none, 1 rain, 2 snow, 3 performance
         bool editingEnd;
         AccountButton accountButton;
+        readonly System.Windows.Forms.Timer headerTimer = new System.Windows.Forms.Timer();
+        float headerPhase;
         LocalAccount account;
         readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer();
         bool checking, updating;
@@ -5084,7 +5298,29 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 Theme.Write(g, "FLOPS", brand, Theme.Text, new RectangleF(64 * k, 6 * k, 220 * k, 32 * k), StringAlignment.Near);
                 Theme.Write(g, "Crosshair overlay  \u2022  updated!", small, Theme.Muted, new RectangleF(67 * k, 36 * k, 220 * k, 18 * k), StringAlignment.Near);
                 Theme.Gradient(g, new RectangleF(0, bar.Height - 2 * k, bar.Width, 2 * k), 1);
+                if (!Animator.Instant)
+                {
+                    float wide = 240 * k, x = headerPhase * (bar.Width + wide) - wide;
+                    RectangleF spark = new RectangleF(x, bar.Height - 3 * k, wide, 3 * k);
+                    using (LinearGradientBrush glint = new LinearGradientBrush(spark, Color.Black, Color.White, 0f))
+                    {
+                        ColorBlend blend = new ColorBlend();
+                        blend.Positions = new float[] { 0f, 0.5f, 1f };
+                        blend.Colors = new Color[] { Color.FromArgb(0, Color.White), Color.FromArgb(235, Color.White), Color.FromArgb(0, Color.White) };
+                        glint.InterpolationColors = blend;
+                        g.FillRectangle(glint, spark);
+                    }
+                }
             };
+            headerTimer.Interval = 30;
+            headerTimer.Tick += delegate
+            {
+                if (Animator.Instant || !Visible || WindowState == FormWindowState.Minimized) return;
+                headerPhase = (headerPhase + 0.006f) % 1f;
+                int strip = bar.Height / 12 + 2;
+                bar.Invalidate(new Rectangle(0, bar.Height - strip, bar.Width, strip));
+            };
+            headerTimer.Start();
             bar.MouseDown += delegate(object o, MouseEventArgs e)
             {
                 if (e.Button != MouseButtons.Left) return;
@@ -5770,7 +6006,7 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
         public const string BakedLink = "https://raw.githubusercontent.com/MrFlopper1/flops/main/Flops.cs";
 
         // what's new, typed in the admin panel (base64); filled in when pushing
-        const string BakedNotes = "QWRkIGJhbm5lcnMhIEFuZCB1cGRhdGVkIHJvbGVz";
+        const string BakedNotes = "";
 
         // reads the changelog out of the downloaded update
         static string NotesIn(string code)
@@ -6186,7 +6422,10 @@ source.onerror = function () { el('msg').textContent = 'Open Flops'; };
                 SetProcessDPIAware();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm());
+                MainForm main = new MainForm();
+                if (!Animator.Instant)          // Performance mode skips the intro
+                    using (Intro intro = new Intro()) intro.ShowDialog();
+                Application.Run(main);
                 if (Restart)
                 {
                     m.ReleaseMutex();
